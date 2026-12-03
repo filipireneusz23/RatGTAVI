@@ -1,0 +1,290 @@
+import React,{useEffect,useRef,useState} from 'react';
+import {createRoot} from 'react-dom/client';
+import {Activity,ArrowDownToLine,ArrowRight,BookOpen,Check,CircleHelp,Cpu,FolderOpen,Gamepad2,House,Layers3,Maximize2,MemoryStick,Minus,Monitor,Play,Settings,SlidersHorizontal,Square,Terminal,X} from 'lucide-react';
+import './style.css';
+import {UpdateBanner,UpdateSettings,type UpdateStatus} from './updates';
+import {Logo,Splash} from './identity';
+import {Wizard,GraphicsChoice} from './wizard';
+
+export type Engine={folder:string;type:'native'|'manual'|'lite-script';entry:string;required:string[];args:string[];version:string;graphics:string};
+type Config={setup:boolean;splash?:boolean;game:string;enginesRoot:string;selected:string;engines:Record<string,Engine>;banner:string;history:{date:string;engine:string;mode:string;code:number|null}[]};
+export type Slot={id:string;name:string;note:string};
+type Log={time:string;level:string;message:string};
+export type Hardware={cpu:string;cores:number;threads:number;gpu:{name:string;vram:number|null;driver:string|null}[];ram:number;available:number;os:string;disks:{name:string;free:number|null}[]};
+type Release={tag:string;notes:string;preview:boolean;assets:{id:number;name:string}[]};
+export type Status={state:Config;slots:Slot[];logs:Log[];running:boolean;version:string;wizard:{status:'pending'|'skipped'|'complete';step:number}};
+type CheckItem={id:string;state:'ok'|'pending'|'error';message:string;step:number;blocking:boolean};
+export type Health={ready:boolean;items:CheckItem[]};
+type Scan={folder:string;identified:boolean;options:{label:string;entry:string}[]};
+type Update={updateStatus?:UpdateStatus;stage?:string|null;state?:Config;log?:Log;running?:boolean;progress?:number|null;cancellable?:boolean};
+declare global {interface Window {vi:{call:(action:string,data?:unknown)=>Promise<{value?:unknown;error?:string}>;subscribe:(listener:(update:Update)=>void)=>()=>void}}}
+const pages=[
+  {id:'home',name:'Inicio',icon:House},{id:'engines',name:'Motores',icon:Layers3},
+  {id:'graphics',name:'Gráficos',icon:SlidersHorizontal},{id:'diagnostics',name:'Estado del sistema',icon:Activity},
+  {id:'logs',name:'Consola',icon:Terminal},{id:'settings',name:'Ajustes',icon:Settings},{id:'about',name:'Acerca de',icon:CircleHelp}
+];
+const date=(value:string)=>new Date(value).toLocaleString('es-ES');
+const gb=(bytes:number|null|undefined)=>bytes==null?'Sin datos':new Intl.NumberFormat('es-ES',{maximumFractionDigits:1}).format(bytes/1024**3)+' GiB';
+const lines=(text:string)=>text.split(/\r?\n/).filter(Boolean);
+const banner=Object.values(import.meta.glob('./banner.jpg',{eager:true,query:'?url',import:'default'}))[0] as string|undefined;
+
+function App(){
+  const [status,setStatus]=useState<Status>();
+  const [page,setPage]=useState('home');
+  const [hw,setHw]=useState<Hardware>();
+  const [problem,setProblem]=useState('');
+  const [notice,setNotice]=useState('');
+  const [running,setRunning]=useState(false);
+  const [logs,setLogs]=useState<Log[]>([]);
+  const [diagnosis,setDiagnosis]=useState<{ok:boolean;notices:string[]}>();
+  const [releases,setReleases]=useState<Release[]>();
+  const [progress,setProgress]=useState<number|null>(null);
+  const [cancellable,setCancellable]=useState(false);
+  const [splash,setSplash]=useState(()=>new URLSearchParams(location.search).get('presentation')!=='off');
+  const [splashStage,setSplashStage]=useState(0);
+  const [leaving,setLeaving]=useState(false);
+  const [health,setHealth]=useState<Health>();
+  const [stage,setStage]=useState<string|null>(null);
+  const [scan,setScan]=useState<{result:Scan;slot:Slot}>();
+  const [updateStatus,setUpdateStatus]=useState<UpdateStatus>();
+  const [query,setQuery]=useState('');
+  const [filter,setFilter]=useState('');
+  const [follow,setFollow]=useState(true);
+  const [editor,setEditor]=useState<Slot>();
+  const [draft,setDraft]=useState({folder:'',entry:'',type:'manual',required:'',args:'',version:''});
+  const end=useRef<HTMLDivElement>(null);
+
+  async function call<T>(action:string,data?:unknown):Promise<T>{
+    if(!window.vi)throw Error('Abre la aplicación de escritorio para continuar.');
+    const result=await window.vi.call(action,data);
+    if(result.error)throw Error(result.error);
+    return result.value as T;
+  }
+  async function refresh(){
+    const next=await call<Status>('status');
+    setStatus(next);
+    setHealth(await call<Health>('health'));
+    setRunning(next.running);
+    setLogs(next.logs);
+  }
+  async function act(task:()=>Promise<unknown>,success=''){
+    setProblem('');setNotice('');
+    try{await task(); if(success)setNotice(success);}
+    catch(error){setProblem(error instanceof Error?error.message:String(error));}
+  }
+  const mutate=(action:string,data?:unknown)=>act(async()=>{await call(action,data);await refresh();});
+  const readHardware=()=>act(async()=>setHw(await call<Hardware>('hardware')));
+
+  useEffect(()=>{
+    if(!window.vi){setSplash(false);setProblem('Abre la aplicación de escritorio para continuar.');return;}
+    const unsubscribe=window.vi.subscribe(event=>{
+      if(event.state)setStatus(old=>old&&({...old,state:event.state!}));
+      if(event.log)setLogs(old=>[...old.slice(-1999),event.log!]);
+      if(event.running!==undefined)setRunning(event.running);
+      if(event.progress!==undefined)setProgress(event.progress);
+      if(event.cancellable!==undefined)setCancellable(event.cancellable);
+      if(event.stage!==undefined)setStage(event.stage);
+      if(event.updateStatus)setUpdateStatus(event.updateStatus);
+    });
+    let active=true;
+    const start=performance.now();
+    async function initialize(){
+      const initial=await call<Status>('status');
+      if(!active)return;
+      setStatus(initial);setLogs(initial.logs);setRunning(initial.running);
+      setUpdateStatus(await call<UpdateStatus>('updateStatus'));
+      if(initial.state.splash===false)setSplash(false);
+      setSplashStage(1);
+      try {
+        const hardware=await call<Hardware>('startup');
+        if(active)setHw(hardware);
+      } catch(error) {
+        if(active)setProblem(error instanceof Error?error.message:String(error));
+      }
+      if(!active)return;
+      setSplashStage(2);
+      setHealth(await call<Health>('health'));
+      if(!active)return;
+      setSplashStage(3);
+      if(initial.state.splash!==false){
+        await new Promise(resolve=>setTimeout(resolve,Math.max(0,2450-(performance.now()-start))));
+        if(active)setLeaving(true);
+        await new Promise(resolve=>setTimeout(resolve,330));
+        if(active)setSplash(false);
+      }
+    }
+    void initialize().catch(error=>{if(active){setSplash(false);setProblem(String(error.message||error));}});
+    return ()=>{active=false;unsubscribe();};
+  },[]);
+  useEffect(()=>{if(follow&&page==='logs')end.current?.scrollIntoView({block:'end'});},[logs,follow,page]);
+
+  const selected=status?.slots.find(slot=>slot.id===status.state.selected);
+  const engine=selected&&status?.state.engines[selected.id];
+  const last=status?.state.history.find(item=>item.mode==='run');
+  const gpu=hw?.gpu.find(item=>item.vram)||hw?.gpu[0];
+  const pathConfig=status?.state;
+  const outstanding=health?.items.filter(item=>item.state!=='ok')||[];
+  const impediment=outstanding.find(item=>item.blocking&&item.state==='error')||outstanding.find(item=>item.blocking);
+  const isWizard=status?.wizard.status==='pending';
+  const choose=(which:'game'|'enginesRoot')=>act(async()=>{await call('pick',which);await refresh();setHw(await call<Hardware>('hardware'));});
+  const openEditor=(slot:Slot)=>{
+    const current=status?.state.engines[slot.id];
+    setDraft({folder:current?.folder||'',entry:current?.entry||'',type:current?.type==='lite-script'?'manual':current?.type||(slot.id==='didgori'?'native':'manual'),required:current?.required.join('\n')||'',args:current?.args.join('\n')||'',version:current?.version||''});
+    setEditor(slot);
+  };
+  const autoImport=(slot:Slot)=>act(async()=>{
+    const result=await call<Scan|undefined>('scanImport');
+    if(!result)return;
+    if(result.identified&&result.options.length===1){
+      await call('importDetected',{folder:result.folder,entry:result.options[0].entry,id:slot.id});await refresh();return;
+    }
+    setScan({result,slot});
+  });
+  const installMotor=()=>act(async()=>{setNotice((await call<string>('autoInstall'))||'');await refresh();});
+  const resolveCheck=(item:CheckItem)=>wizardAction({open:item.step});
+  const nav=(id:string)=>{setPage(id);setProblem('');setNotice('');};
+  const run=(mode:string)=>act(async()=>{try{await call('launch',mode);}finally{setHealth(await call<Health>('health'));}});
+  const wizardAction=(action:number|'skip'|'finish'|'restart'|'resume'|{open:number},launch=false)=>act(async()=>{
+    await call('wizard',action);
+    await refresh();
+    if(action==='finish'||action==='skip')setPage('home');
+    if(launch)await call('launch','run');
+  });
+  const install=()=>act(async()=>setNotice((await call<string>('installNvidia'))||''));
+  const checks=(onlyPending:boolean)=> <div className="check-list">{(onlyPending?outstanding:health?.items||[]).map(item=><div key={item.id} className={'settingrow check-'+item.state}>
+    <div><strong>{item.state==='ok'?'Correcto':item.state==='error'?'Error':'Pendiente'}</strong><small>{item.message}</small></div>
+    {item.state!=='ok'&&<button onClick={()=>resolveCheck(item)}>{item.id==='game'?'Configurar archivos':item.id==='dependencies'?'Ver dependencias':item.step===4?'Configurar motores':'Reparar configuración'}</button>}</div>)}</div>;
+  const updateCommand=(name:string,data?:unknown)=>act(async()=>setUpdateStatus(await call<UpdateStatus>(name,data)));
+  const pathOptions=<>
+    <div className="settingrow"><div><strong>Archivos del juego</strong><small>{pathConfig?.game||'Carpeta sin seleccionar'}</small></div><button onClick={()=>choose('game')}><FolderOpen size={16}/> Elegir carpeta</button></div>
+    <div className="settingrow"><div><strong>Carpeta de motores</strong><small>{pathConfig?.enginesRoot||'Carpeta sin seleccionar'}</small></div><button onClick={()=>choose('enginesRoot')}><FolderOpen size={16}/> Elegir carpeta</button></div>
+  </>;
+
+  return <><div className="shell" inert={splash}>
+    <header className="titlebar"><span className="brand">RatGTAVI</span><div className="windowcontrols">
+      <button aria-label="Minimizar" onClick={()=>act(()=>call('minimize'))}><Minus size={16}/></button>
+      <button aria-label="Maximizar o restaurar" onClick={()=>act(()=>call('maximize'))}><Maximize2 size={14}/></button>
+      <button aria-label="Cerrar" onClick={()=>act(()=>call('close'))}><X size={17}/></button>
+    </div></header>
+    <aside><div><Logo className="sidebar-logo"/><nav>{pages.map(({id,name,icon:Icon})=><button disabled={isWizard} key={id} onClick={()=>nav(id)} aria-current={page===id?'page':undefined}><Icon size={19}/><span>{name}</span></button>)}</nav></div>
+      {outstanding.length>0&&<button disabled={isWizard} onClick={()=>nav('diagnostics')}>{outstanding.length} avisos pendientes</button>}
+      {updateStatus?.latest&&<button disabled={isWizard} onClick={()=>nav('settings')}>Actualización {updateStatus.latest.version}</button>}
+      <div className="sidebarfoot"><span className={'dot '+(running?'green':'')}/>{running?'Proceso activo':'RatGTAVI'}<small>{status?.version}</small></div>
+    </aside>
+    <main>
+      {!isWizard&&page!=='settings'&&<UpdateBanner status={updateStatus} running={running} command={updateCommand}/>}
+      {problem&&<div role="alert" className="message error"><CircleHelp size={18}/>{problem}<button aria-label="Cerrar aviso" onClick={()=>setProblem('')}><X size={15}/></button></div>}
+      {notice&&<div role="status" className="message"><Check size={18}/>{notice}</div>}
+      {(stage||progress!==null)&&<div role="status" className="message">{stage&&<small>{stage}</small>}{progress!==null&&<><progress aria-label="Progreso de descarga" max="100" value={progress}/><small>{progress} %</small></>}{cancellable&&!(isWizard&&status?.wizard.step===5)&&<button onClick={()=>act(()=>call('cancelDownload'))}>Cancelar descarga</button>}</div>}
+      {isWizard&&status?<Wizard status={status} hardware={hw} progress={progress} cancellable={cancellable} running={running} call={call}
+        step={wizardAction} choose={choose} recommended={()=>mutate('recommendedFolder')} importEngine={autoImport} installMotor={installMotor} health={health}
+        selectEngine={id=>mutate('select',id)} docs={id=>act(()=>call('docs',id))} checkHardware={readHardware}
+        install={install} cancel={()=>act(()=>call('cancelDownload'))} graphics={value=>mutate('graphics',value)}/>:
+      !status?<p className="sub">Cargando RatGTAVI…</p>:
+      <>
+      {page==='home'&&<>
+        {status.wizard.status==='skipped'&&<div className="message resume">Configuración pendiente · paso {status.wizard.step}<button onClick={()=>wizardAction('resume')}>Continuar configuración</button></div>}
+        <div className="heading"><div><h1>Inicio</h1><p className="sub">Tu biblioteca de motores de compatibilidad</p></div><span className="chip"><i className={'dot '+(running?'green':'')}/>{running?'En ejecución':engine?'Motor importado':'Configuración pendiente'}</span></div>
+        <section className="hero">
+          {(pathConfig?.banner||banner)&&<img src={pathConfig?.banner||banner} alt=""/>}
+          <div className="heroShade"/>
+          <div className="heroContent"><Logo className="hero-logo"/><h2>Grand Theft<br/>Auto VI</h2>
+          <div className="actions">{running?<button className="primary play" onClick={()=>act(()=>call('stop'))}><Square size={19}/> DETENER PROCESO</button>:<button className="primary play" disabled={!health} onClick={()=>impediment?resolveCheck(impediment):run('run')}><Play size={19} fill="currentColor"/> {impediment?.state==='error'?'SOLUCIONAR PROBLEMAS':impediment?'COMPLETAR CONFIGURACIÓN':'INICIAR JUEGO'}</button>}
+          {!engine&&<button className="glass" onClick={()=>nav('engines')}>Configurar motor <ArrowRight size={16}/></button>}</div></div>
+        </section>
+        {outstanding.length>0&&<section className="panel"><h2>Avisos de configuración</h2>{checks(true)}</section>}
+        <div className="quick">
+          <div><Layers3 size={20}/><span>Motor<strong>{selected?.name||'Sin seleccionar'}</strong></span></div>
+          <div><Activity size={20}/><span>Perfil<strong>{engine?.type==='native'?'Lite · memoria reducida':'Sin perfil documentado'}</strong></span></div>
+          <div><Monitor size={20}/><span>Resolución<strong>{engine?.type==='native'?(engine.graphics==='base'?'1080p':'720p con DLSS / 1080p'):'Según el motor'}</strong></span></div>
+        </div>
+        <div className="heading sectionheading"><h2>Tu equipo</h2><button onClick={()=>nav('diagnostics')}>Ver diagnóstico <ArrowRight size={15}/></button></div>
+        <div className="quick">
+          <div><Cpu size={20}/><span>Procesador<strong>{hw?.cpu||'Sin datos'}</strong></span></div>
+          <div><Monitor size={20}/><span>Gráficos<strong>{gpu?.name||'Sin datos'}</strong></span></div>
+          <div><MemoryStick size={20}/><span>Memoria<strong>{gb(hw?.ram)}</strong></span></div>
+        </div>
+        <p className="sub history">Última ejecución · {last?date(last.date)+' · '+(status.slots.find(s=>s.id===last.engine)?.name||last.engine):'Sin ejecuciones registradas'}</p>
+      </>}
+      {page==='engines'&&<>
+        <h1>Motores</h1><p className="sub">Importa instalaciones y elige cuál quieres utilizar.</p>
+        <div className="engineList">{status.slots.map(slot=>{
+          const installed=status.state.engines[slot.id], active=selected?.id===slot.id;
+          return <section className={'panel engine '+(active?'active':'')} key={slot.id}><div className="engineicon"><Layers3 size={21}/></div><div className="grow">
+            <h2>{slot.name} {active&&<span className="chip">Seleccionado</span>}</h2><small>{slot.note}</small><small>{installed?'Importado · '+(installed.version?'Versión registrada '+installed.version:'Versión sin indicar'):'Sin importar'}</small>
+            </div><div className="actions"><button onClick={()=>autoImport(slot)}><FolderOpen size={16}/> Importar carpeta</button><button onClick={()=>openEditor(slot)}>Configuración avanzada</button>{slot.id==='didgori'&&<button onClick={installMotor}>Instalar</button>}
+              {!active&&<button onClick={()=>mutate('select',slot.id)}>Seleccionar</button>}
+              {['victory','didgori','lite','nvidia'].includes(slot.id)&&<button aria-label={'Documentación de '+slot.name} onClick={()=>act(()=>call('docs',slot.id))}><BookOpen size={17}/></button>}
+              {installed&&<button aria-label={'Quitar '+slot.name} onClick={()=>mutate('forget',slot.id)}><X size={17}/></button>}
+            </div></section>;
+        })}</div>
+        <section className="panel"><div className="heading"><h2>Publicaciones de Didgori</h2><button onClick={()=>act(async()=>setReleases(await call<Release[]>('releases')))}><ArrowDownToLine size={16}/> Consultar GitHub</button></div>
+        
+        {releases?.length===0&&<p className="sub">El repositorio no tiene publicaciones en GitHub Releases.</p>}
+        {releases?.map(release=><details key={release.tag}><summary>{release.tag}{release.preview?' · Prelanzamiento':''}</summary><p className="notes">{release.notes||'Sin notas publicadas.'}</p>{release.assets.length===0&&<p className="sub">Sin ZIP con SHA-256 publicado.</p>}{release.assets.map(asset=><button key={asset.id} onClick={()=>act(()=>call('download',asset.id))}>Descargar {asset.name}</button>)}</details>)}
+        </section>
+      </>}
+      {page==='graphics'&&<>
+        <h1>Gráficos</h1><p className="sub">{selected?.name} · Configuración del motor activo</p>
+        <section className="panel"><GraphicsChoice engine={engine} onChange={value=>mutate('graphics',value)}/></section>
+      </>}
+      {page==='diagnostics'&&<>
+        <div className="heading"><h1>Estado del sistema</h1><button onClick={readHardware}>Actualizar hardware</button></div>
+        <section className="panel"><h2>Comprobaciones</h2>
+        <div className="actions wrap"><button onClick={()=>act(async()=>setHealth(await call<Health>('health')))}>Volver a comprobar</button><button onClick={()=>act(async()=>{await call('repair');await refresh();})}>Resolver problemas automáticamente</button><button onClick={()=>autoImport(status.slots.find(slot=>slot.id===status.state.selected)||status.slots[0])}>Detectar motor existente</button><button onClick={()=>act(()=>call('exportHealth'))}>Exportar informe</button></div>{checks(false)}</section>
+        <section className="panel"><h2>Diagnóstico del motor</h2><div className="actions wrap"><button onClick={()=>act(async()=>setDiagnosis(await call('diagnose')))}>Validar instalación</button><button onClick={()=>act(()=>call('report'), 'Informe del sistema copiado.')}>Copiar informe</button><button onClick={()=>mutate('restore')}>Restaurar gráficos</button></div>
+        {diagnosis&&<div className={'message '+(diagnosis.ok?'':'error')}>{diagnosis.ok?'Rutas y ejecutable accesibles.':'Error confirmado.'} {diagnosis.notices.join(' ')}</div>}
+        {engine?.type==='native'&&<><h3>Preparación de Didgori</h3><p className="sub">Traduce los shaders, inicia hasta la primera escena y cierra el motor antes de compilar los pipelines.</p><div className="actions wrap"><button disabled={running} onClick={()=>run('shaders')}>Traducir shaders</button><button disabled={running} onClick={()=>run('warm')}>Compilar pipelines</button><button disabled={running||progress!==null} onClick={()=>act(async()=>setNotice((await call<string>('installNvidia'))||''))}>Instalar NVIDIA Streamline</button><button onClick={()=>act(()=>call('nvidia'))}>Fuente de NVIDIA</button><button disabled={running} onClick={()=>act(async()=>setNotice(await call<boolean>('cache')?'Caché enviada a la papelera.':'La caché se ha conservado.'))}>Limpiar caché</button></div></>}
+        <p className="sub">Las comprobaciones de DirectX, Vulkan y Visual C++ todavía no están disponibles.</p></section>
+        <section className="panel"><h2>Hardware</h2>{hw&&<dl>
+          <dt>Windows / sistema</dt><dd>{hw.os}</dd><dt>Procesador</dt><dd>{hw.cpu} · {hw.cores} núcleos · {hw.threads} hilos</dd><dt>RAM</dt><dd>{gb(hw.ram)} instalada · {gb(hw.available)} disponible</dd>
+          {hw.gpu.map((item,i)=><React.Fragment key={i}><dt>Tarjeta gráfica</dt><dd>{item.name} · VRAM declarada: {item.vram?gb(item.vram*1024**2):'sin datos'} · Controlador: {item.driver||'sin datos'}</dd></React.Fragment>)}
+          {hw.disks.map(disk=><React.Fragment key={disk.name}><dt>Disco disponible</dt><dd>{gb(disk.free)} · {disk.name}</dd></React.Fragment>)}
+        </dl>}
+        {hw&&hw.ram<=17*1024**3&&<p className="sub">Posible presión de memoria con 16 GB de RAM o menos. Didgori documenta su perfil Lite para equipos con poca memoria. El rendimiento real depende del equipo y de la escena.</p>}
+        {gpu?.vram&&gpu.vram<=8192?<p className="sub">VRAM de 8 GiB o menos. Los ajustes documentados de baja memoria pueden ayudar si aparecen fallos de asignación de memoria gráfica.</p>:null}</section>
+        <section className="panel"><h2>Historial de procesos</h2>{pathConfig?.history.length?<ul>{pathConfig.history.slice(0,12).map((item,i)=><li key={i}>{date(item.date)} · {status.slots.find(s=>s.id===item.engine)?.name} · {({run:'Juego',shaders:'Shaders',warm:'Pipelines'})[item.mode]} · {item.code===null?'Sin código':'Código '+item.code}</li>)}</ul>:<p className="sub">Aún no hay procesos registrados.</p>}</section>
+      </>}
+      {page==='logs'&&<>
+        <div className="heading"><h1>Consola</h1><div className="actions"><button onClick={()=>act(()=>call('copyLogs'),'Registros copiados.')}>Copiar</button><button onClick={()=>act(()=>call('export'))}><ArrowDownToLine size={16}/> Exportar</button></div></div>
+        <section className="panel logpanel"><div className="actions wrap"><input aria-label="Buscar en registros" placeholder="Buscar en registros…" value={query} onChange={e=>setQuery(e.target.value)}/>
+          <select aria-label="Nivel de registro" value={filter} onChange={e=>setFilter(e.target.value)}><option value="">Todos los niveles</option><option value="info">Información</option><option value="aviso">Advertencias</option><option value="error">Errores</option></select>
+          <label className="check"><input type="checkbox" checked={follow} onChange={e=>setFollow(e.target.checked)}/> Seguir salida</label>
+          {running&&<button onClick={()=>act(()=>call('stop'))}><Square size={14}/> Detener</button>}</div>
+          <div className="terminal" role="log">{logs.length===0&&<span className="sub">Esperando la salida de un motor.</span>}
+          {logs.filter(l=>(!filter||l.level===filter)&&l.message.toLowerCase().includes(query.toLowerCase())).map((l,i)=><div className={l.level} key={i}><time>{date(l.time)}</time><span>{l.level.toUpperCase()}</span><span>{l.message}</span></div>)}<div ref={end}/></div></section>
+      </>}
+      {page==='settings'&&<>
+        <h1>Ajustes</h1><p className="sub">Rutas locales y personalización del launcher.</p>
+        {updateStatus&&<UpdateSettings status={updateStatus} running={running} command={updateCommand} readHistory={()=>call('updateHistory')}/>}<section className="panel">{pathOptions}</section>
+        <section className="panel"><div className="settingrow"><div><strong>Banner de inicio</strong><small>JPG, PNG o WebP · hasta 8 MB</small></div><div className="actions"><button onClick={()=>mutate('banner')}>Elegir imagen</button><button onClick={()=>mutate('defaultBanner')}>Restablecer</button></div></div></section>
+        <section className="panel">
+          <div className="settingrow"><div><strong>Animación de inicio</strong><small>Mostrar la presentación al abrir RatGTAVI.</small></div><label className="check"><input aria-label="Animación de inicio" type="checkbox" checked={pathConfig?.splash!==false} onChange={event=>mutate('setSplash',event.target.checked)}/> Activada</label></div>
+          <div className="settingrow"><div><strong>Asistente de configuración</strong><small>Conserva las rutas y motores guardados.</small></div><button onClick={()=>wizardAction(status.wizard.status==='skipped'?'resume':'restart')}>{status.wizard.status==='skipped'?'Continuar configuración':'Volver a ejecutar el asistente de configuración'}</button></div>
+          <div className="settingrow"><div><strong>Restablecimiento</strong><small>Los archivos del juego y los motores se conservan.</small></div><div className="actions wrap"><button onClick={()=>mutate('reset','initial')}>Restablecer configuración inicial</button><button onClick={()=>mutate('reset','factory')}>Restablecer RatGTAVI de fábrica</button></div></div>
+        </section>
+      </>}
+      {page==='about'&&<section className="panel about"><Logo/><h1>Acerca de RatGTAVI</h1><p>Versión {status.version}</p><p className="sub">Launcher comunitario de motores de compatibilidad. Proyecto independiente, sin afiliación con Rockstar Games.</p></section>}
+      </>}
+    </main>
+    {scan&&<div className="overlay"><section role="dialog" aria-modal="true" aria-labelledby="scan-title" className="panel dialog"><div className="heading"><h2 id="scan-title">{scan.result.identified?'Didgori Lite detectado':'Archivos de inicio encontrados'}</h2><button aria-label="Cerrar" onClick={()=>setScan(undefined)}><X size={19}/></button></div>
+    {!scan.result.identified&&<p className="sub">El tipo y los requisitos no se pudieron verificar. Selecciona solo un archivo de inicio de confianza.</p>}
+    {scan.result.options.map(option=><div className="settingrow" key={option.entry}><div><strong>{option.label}</strong><small>{option.entry}</small></div><button onClick={()=>act(async()=>{await call('importDetected',{folder:scan.result.folder,entry:option.entry,id:scan.slot.id});await refresh();setScan(undefined);})}>Usar esta opción</button></div>)}
+    {!scan.result.options.length&&<p className="sub">No se encontraron archivos de inicio en esta carpeta.</p>}
+    {problem&&<p role="alert" className="message error">{problem}</p>}
+    <button onClick={()=>{openEditor(scan.slot);setDraft(old=>({...old,folder:scan.result.folder}));setScan(undefined);}}>Configuración avanzada</button></section></div>}
+    {editor&&<div className="overlay"><section role="dialog" aria-modal="true" aria-labelledby="dialog-title" className="panel dialog"><div className="heading"><h2 id="dialog-title">Configuración avanzada · {editor.name}</h2><button aria-label="Cerrar" onClick={()=>setEditor(undefined)}><X size={19}/></button></div>
+      {editor.id==='didgori'&&<label>Adaptador<select value={draft.type} onChange={e=>setDraft({...draft,type:e.target.value})}><option value="native">Didgori · flujo Lite documentado</option><option value="manual">Adaptador manual</option></select></label>}
+      <label>Carpeta de instalación<div className="actions"><input className="grow" readOnly value={draft.folder} placeholder="Carpeta sin seleccionar"/><button onClick={()=>act(async()=>{const folder=await call<string|undefined>('pick','import');if(folder)setDraft(old=>({...old,folder}));})}><FolderOpen size={17}/> Elegir</button></div></label>
+      {draft.type==='native'?<p className="sub">Selecciona una carpeta que contenga victory.exe en su raíz.</p>:<>
+        <label>Ejecutable<input value={draft.entry} placeholder="Nombre del archivo .exe, .cmd o .bat" onChange={e=>setDraft({...draft,entry:e.target.value})}/></label>
+        <label>Argumentos documentados · uno por línea<textarea value={draft.args} onChange={e=>setDraft({...draft,args:e.target.value})} placeholder="Usa {juego} para insertar la ruta guardada"/></label>
+        <label>Archivos requeridos en la carpeta del juego · uno por línea<textarea value={draft.required} onChange={e=>setDraft({...draft,required:e.target.value})}/></label>
+      </>}
+      <label>Versión instalada · opcional<input value={draft.version} onChange={e=>setDraft({...draft,version:e.target.value})}/></label>
+      {problem&&<p role="alert" className="message error">{problem}</p>}
+      <footer><button className="primary" disabled={!draft.folder||(!draft.entry&&draft.type==='manual')} onClick={()=>act(async()=>{await call('import',{...draft,id:editor.id,args:lines(draft.args),required:lines(draft.required)});await refresh();setEditor(undefined);})}>Guardar instalación</button></footer>
+    </section></div>}
+  </div>{splash&&<Splash stage={splashStage} leaving={leaving}/>}</>;
+}
+createRoot(document.getElementById('root')!).render(<App/>);

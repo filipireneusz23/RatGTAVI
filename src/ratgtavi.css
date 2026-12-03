@@ -1,0 +1,55 @@
+:root{--surface:#151020;--border:#34243f;--muted:#a7a1b5;--pink:#ff3cac;--purple:#b992dc;background:#0b0812;color:#fff}
+.shell .titlebar,.shell aside{background:#151020}
+.shell aside{padding-top:16px}
+.shell nav button[aria-current]{background:#352044;border-color:#613d70}
+.shell .primary{background:linear-gradient(112deg,#ff63b9,#bd8ce7 55%,#ffa476)}
+.shell .primary:hover{background:linear-gradient(112deg,#ff9ad2,#dabeef 55%,#ffc1a0)}
+.rat-logo{display:flex;align-items:center;justify-content:center;flex-direction:column;gap:3px}
+.rat-logo img{width:100%;height:auto;object-fit:contain}
+.rat-word{font-weight:900;letter-spacing:-.065em;white-space:nowrap;line-height:1.04;color:white}
+.rat-word b{margin-left:.04em;color:#ff3cac;background:linear-gradient(135deg,#ff3cac,#a976d1 53%,#ff8a50);background-clip:text;-webkit-text-fill-color:transparent}
+.sidebar-logo{width:109px;margin:0 auto 18px;font-size:22px}
+.sidebar-logo img{width:73px}
+.hero-logo{flex-direction:row;justify-content:flex-start;gap:8px;font-size:22px}
+.hero-logo img{width:40px}
+.about{text-align:center;padding:35px 20px}
+.about .rat-logo,.welcome .rat-logo{width:min(192px,55vw);margin:0 auto 18px;font-size:38px}
+.rat-splash{position:fixed;inset:0;z-index:20;display:grid;place-items:center;overflow:hidden;background:#0b0812;transition:opacity .32s ease;color:white}
+.rat-splash.leaving{opacity:0;pointer-events:none}
+.rat-splash section{text-align:center;width:min(350px,76vw);z-index:1}
+.rat-splash .rat-logo{font-size:clamp(52px,8vw,95px);animation:rat-appear .85s both cubic-bezier(.15,.55,.3,1)}
+.rat-splash .rat-logo img{width:min(275px,60vw,51vh);filter:drop-shadow(0 10px 24px #a938a95c)}
+.rat-splash .rat-word{position:relative;overflow:hidden;padding:.05em}
+.rat-splash .rat-word::after{content:'';position:absolute;inset:0;background:linear-gradient(108deg,transparent 35%,#fff5 50%,transparent 60%);transform:translateX(-105%);animation:rat-sheen 1.15s .72s both;pointer-events:none}
+.rat-splash progress{height:6px;margin-top:24px;animation:rat-appear .4s .55s both}
+.rat-splash p{margin-top:11px;color:var(--muted)}
+.rat-aura{position:absolute;inset:0;background:radial-gradient(ellipse at 48% 42%,#784ba054,transparent 55%),radial-gradient(ellipse at 66% 56%,#ff3cac29,transparent 52%);animation:rat-appear 1.1s both}
+.wizard{max-width:980px;margin:7px auto}
+.wizard-top,.wizard-actions{display:flex;justify-content:space-between;align-items:center;gap:12px}
+.wizard-top span{color:var(--muted)}
+.wizard>progress{display:block;height:7px;margin:9px 0 15px}
+.wizard-panel{padding:clamp(18px,3vw,34px);animation:rat-appear .22s ease-out both}
+.wizard-panel h1{margin-bottom:8px}
+.wizard-actions{border-top:1px solid var(--border);padding-top:15px;margin-top:25px;flex-wrap:wrap}
+.welcome{text-align:center}
+.welcome .sub{margin-top:12px}
+.message.valid{border-color:#40816e;background:#172d29;color:#a6e8cd}
+.checklist .valid{color:#a6e8cd}
+.checklist{display:grid;gap:9px;padding-left:22px}
+.hardware-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px}
+.hardware-grid div{display:grid;gap:7px;border:1px solid var(--border);border-radius:11px;padding:14px}
+.hardware-grid svg{color:var(--pink);width:19px}
+.hardware-grid span{color:var(--muted);font-size:13px;overflow-wrap:anywhere}
+.manual-engine{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:15px}
+.resume{justify-content:space-between}
+@keyframes rat-appear{from{opacity:0;transform:scale(.97)}to{opacity:1;transform:scale(1)}}
+@keyframes rat-sheen{to{transform:translateX(110%)}}
+@media(max-height:650px){.sidebar-logo{margin-bottom:10px}.sidebar-logo img{width:53px}.shell nav button{padding-block:9px}}
+@media(prefers-reduced-motion:reduce){.rat-splash,.rat-splash *, .wizard-panel{animation:none!important;transition:none!important}}
+.check-ok strong{color:#a6e8cd}
+.check-pending strong{color:#ffd084}
+.check-error strong{color:#ff9eb9}
+.check-list small{display:block}
+.update-panel .notes{margin-top:8px;white-space:pre-wrap;overflow-wrap:anywhere;max-height:17em;overflow:auto}
+.update-preference{margin:10px 0}
+.update-progress{display:grid;gap:6px;margin:12px 0}

@@ -1,0 +1,70 @@
+name: Publicar RatGTAVI
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - name: Compilar instalador y portable
+        run: npm run release:win
+        env:
+          CSC_LINK: ${{ secrets.WINDOWS_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.WINDOWS_CSC_KEY_PASSWORD }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RatGTAVI-Windows
+          if-no-files-found: error
+          path: |
+            release/RatGTAVI-Setup-*.exe
+            release/RatGTAVI-Setup-*.exe.blockmap
+            release/RatGTAVI-Portable-*.exe
+            release/latest.yml
+            release/NOTAS.md
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: RatGTAVI-Windows
+          path: release
+      - name: Subir todos los archivos y publicar
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          version="${TAG#v}"
+          installer="release/RatGTAVI-Setup-$version.exe"
+          portable="release/RatGTAVI-Portable-$version.exe"
+          meta="release/latest.yml"
+          for file in "$installer" "$installer.blockmap" "$portable" "$meta" release/NOTAS.md; do
+            test -s "$file"
+          done
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq '.isDraft' > "$RUNNER_TEMP/existing-release"; then
+            test "$(cat "$RUNNER_TEMP/existing-release")" = true
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file release/NOTAS.md
+          else
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "RatGTAVI $version" --notes-file release/NOTAS.md
+          fi
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber "$installer" "$installer.blockmap" "$portable" "$meta"
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest
