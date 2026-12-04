@@ -1,5 +1,14 @@
 # Novedades
 
+## 0.4.5
+
+- Biblioteca de emuladores con enlaces a repositorios, importación asistida y apertura de carpetas. Quitar un registro conserva los archivos, incluso en instalaciones gestionadas por versiones anteriores.
+- Detección de estructuras anidadas y de archivos de inicio EXE, CMD y BAT. Los candidatos desconocidos requieren confirmación.
+- Ajustes por emulador para rutas, opciones gráficas documentadas, controles y caché. Gráficos reutiliza la configuración del emulador activo.
+- Nuevo tutorial de siete pasos que vuelve a ofrecerse cuando faltan instalaciones válidas y conserva las configuraciones anteriores.
+- Alineación del icono y el nombre de RatGTAVI en el banner de Inicio.
+- La descarga de emuladores pasa a hacerse en sus repositorios. La actualización de RatGTAVI y la instalación de NVIDIA Streamline siguen disponibles.
+
 ## 0.4.4
 
 - Catálogo de Emuladores con tarjetas compartidas por el gestor y el asistente.

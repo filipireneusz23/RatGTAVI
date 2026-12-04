@@ -36,7 +36,7 @@ test('La validación rechaza enlaces que escapan de la carpeta',async t=>{
   await assert.rejects(inside(folder,'..','fuera.txt'),/dentro de la carpeta/);
 });
 test('Didgori aplica el preset Lite y comprueba los componentes antes de activar DLSS',async t=>{
-  const {state,game,folder}=await fixture(t,'native');
+  const {state,game,folder,engine}=await fixture(t,'native');
   await fs.writeFile(path.join(game,'game_scarlett_master.exe'),'');
   await assert.rejects(prepare(state),{code:'ENOENT'});
   await fs.writeFile(path.join(game,'shaders.rpf'),'');
@@ -55,4 +55,10 @@ test('Didgori aplica el preset Lite y comprueba los componentes antes de activar
   assert.equal(enhanced.env.VICTORY_OUTPUT,'1280x720');
   assert.equal(enhanced.env.VICTORY_DLSS_MODE,'quality');
   assert.equal(enhanced.notices.length,0);
+  state.engines.lite={...engine,graphics:'lite-performance',game};
+  const performance=await prepare({...state,selected:'lite',game:'una ruta general distinta'});
+  assert.equal(performance.env.VICTORY_DLSS_MODE,'performance');
+  assert.equal(performance.env.VICTORY_GAME_DIR,await fs.realpath(game));
+  assert.equal(performance.env.VICTORY_CACHE_DIR,path.join(state.cacheRoot,'lite'));
+  assert.equal((await prepare(state)).env.VICTORY_DLSS_MODE,'quality');
 });

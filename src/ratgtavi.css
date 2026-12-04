@@ -10,8 +10,8 @@
 .rat-word b{margin-left:.04em;color:#ff3cac;background:linear-gradient(135deg,#ff3cac,#a976d1 53%,#ff8a50);background-clip:text;-webkit-text-fill-color:transparent}
 .sidebar-logo{width:109px;margin:0 auto 18px;font-size:22px}
 .sidebar-logo img{width:73px}
-.hero-logo{flex-direction:row;justify-content:flex-start;gap:8px;font-size:22px}
-.hero-logo img{width:40px}
+.hero-logo{display:flex;flex-direction:row;align-items:center;justify-content:flex-start;gap:10px;font-size:22px;margin:0}
+.hero-logo img{width:clamp(35px,4vw,48px);height:auto;flex:none}
 .about{text-align:center;padding:35px 20px}
 .about .rat-logo,.welcome .rat-logo{width:min(192px,55vw);margin:0 auto 18px;font-size:38px}
 .rat-splash{position:fixed;inset:0;z-index:20;display:grid;place-items:center;overflow:hidden;background:#0b0812;transition:opacity .32s ease;color:white}
@@ -53,3 +53,4 @@
 .update-panel .notes{margin-top:8px;white-space:pre-wrap;overflow-wrap:anywhere;max-height:17em;overflow:auto}
 .update-preference{margin:10px 0}
 .update-progress{display:grid;gap:6px;margin:12px 0}
+.import-instructions pre {white-space:pre-wrap;overflow-wrap:anywhere;padding:12px;border:1px solid var(--border);border-radius:8px;color:#e5c4fb}

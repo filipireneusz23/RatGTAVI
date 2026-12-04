@@ -37,8 +37,8 @@ h3{font-size:15px;margin-top:18px}
 .heading .sub{margin-bottom:0}
 .chip{display:inline-flex;align-items:center;gap:7px;white-space:nowrap;border:1px solid #563b64;border-radius:999px;padding:5px 9px;color:#e3bbea;background:#261a30;font-size:11px;font-weight:600}
 .hero{position:relative;overflow:hidden;border:1px solid #43304b;border-radius:15px;height:clamp(290px,44vh,480px);margin-top:19px;background:radial-gradient(ellipse at 79% 43%,#8d3977,#38204c 46%,#171222 80%)}
-.hero img,.heroShade{position:absolute;width:100%;height:100%;inset:0}
-.hero img{object-fit:cover;object-position:center 55%}
+.hero > img,.heroShade{position:absolute;width:100%;height:100%;inset:0}
+.hero > img{object-fit:cover;object-position:center 55%}
 .heroShade{background:linear-gradient(90deg,rgba(17,11,24,.94),rgba(17,11,24,.63) 36%,rgba(17,11,24,.07) 78%),linear-gradient(0deg,#16101edb,transparent 58%)}
 .heroContent{position:absolute;inset:auto 0 0;padding:27px clamp(20px,4vw,47px) 29px}
 .heroMark{font-size:22px;font-weight:900;color:#f1a4d5;letter-spacing:-.1em}
@@ -118,9 +118,6 @@ footer{display:flex;justify-content:flex-end;margin-top:15px}
 .emulator-card dl div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; }
 .emulator-card dt { color: #cbb8d7; }
 .emulator-card dd { color: #fff3ff; font-weight: 600; }
-.emulator-unavailable { color: #f0bdd6; font-size: .86rem; }
 .emulator-actions { margin-top: auto; }
 .emulator-details { border-top: 1px solid #553464; padding-top: 9px; }
 .emulator-details > * + * { margin-top: 10px; }
-.emulator-progress { display: grid; gap: 6px; }
-.emulator-progress progress { width: 100%; accent-color: #ff6db5; }

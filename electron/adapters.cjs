@@ -11,12 +11,14 @@ async function streamline(folder) {
 }
 const repository = 'inshalazeem/didgori';
 const slots = [
-  ['victory', 'VIctory', 'Proyecto original de compatibilidad. GitHub bloquea el acceso público a su repositorio.'],
-  ['nvidia', 'VIctory NVIDIA', 'Variante para NVIDIA. GitHub bloquea el acceso público a su repositorio.'],
-  ['lite', 'VIctory Lite', 'Nombre del fork de Didgori. Esta entrada admite importación independiente.'],
-  ['didgori', 'Didgori', 'Fork público con perfil Lite de memoria reducida.'],
-  ['didgori-lite', 'Didgori Lite', 'Entrada independiente sin fuente de distribución verificada.']
-].map(([id,name,note]) => ({id,name,note}));
+  {id:'victory',name:'VIctory',note:'Proyecto original de compatibilidad.',requirements:'GitHub ha bloqueado el acceso público. Los requisitos y las descargas actuales no se pudieron comprobar.',source:'https://github.com/Marvisak/VIctory'},
+  {id:'nvidia',name:'VIctory NVIDIA',note:'Variante de VIctory para NVIDIA.',requirements:'GitHub ha bloqueado el acceso público. Los requisitos y las descargas actuales no se pudieron comprobar.',source:'https://github.com/trustno1-coder/VIctory-NVIDIA'},
+  {id:'lite',name:'VIctory Lite',note:'Nombre que usa el fork público de Didgori.',requirements:'Windows 11 y un equipo con 16 GB de RAM y RTX 2060 de 6 GB en la prueba documentada. Streamline es opcional para DLSS.',source:'https://github.com/'+repository},
+  {id:'didgori',name:'Didgori',note:'Fork con perfil de memoria reducida.',requirements:'Windows 11 y un equipo con 16 GB de RAM y RTX 2060 de 6 GB en la prueba documentada. Streamline es opcional para DLSS.',source:'https://github.com/'+repository},
+  {id:'didgori-lite',name:'Didgori Lite',note:'Entrada independiente para instalaciones existentes.',requirements:'Sin repositorio público independiente ni requisitos verificados.'}
+];
+const graphicsModes=['base','lite','lite-performance'];
+const gamePath=config=>config.engines[config.selected]?.game||config.game;
 
 async function inside(root, ...parts) {
   const base = await fs.realpath(root);
@@ -32,7 +34,7 @@ async function prepare(state, mode = 'run') {
   const engine = state.engines[state.selected];
   if (!engine) throw Error('Importa una instalación del emulador seleccionado.');
   const cwd = await fs.realpath(engine.folder);
-  const game = await fs.realpath(state.game);
+  const game = await fs.realpath(gamePath(state));
   if (!(await fs.stat(game)).isDirectory()) throw Error('Selecciona la carpeta del juego.');
   if (engine.type === 'manual') {
     for (const filename of engine.required) await inside(game, filename);
@@ -53,7 +55,7 @@ async function prepare(state, mode = 'run') {
     if (bindings) env.VICTORY_MNK_BINDINGS = bindings;
     const dlss = await streamline(cwd) || (state.sdkRoot && await streamline(state.sdkRoot));
     if (dlss && engine.graphics !== 'base') {
-      Object.assign(env,{VICTORY_STREAMLINE_DIR:dlss, VICTORY_DLSS:'1', VICTORY_DLSS_MODE:'quality', VICTORY_OUTPUT:'1280x720'});
+      Object.assign(env,{VICTORY_STREAMLINE_DIR:dlss, VICTORY_DLSS:'1', VICTORY_DLSS_MODE:engine.graphics==='lite-performance'?'performance':'quality', VICTORY_OUTPUT:'1280x720'});
     } else {
       delete env.VICTORY_DLSS;
       delete env.VICTORY_OUTPUT;
@@ -66,4 +68,4 @@ async function prepare(state, mode = 'run') {
     mode === 'warm' ? ['warm','--jobs',jobs] : ['run',gameExe,'--console','series-s','--execute'];
   return {cwd,executable,args,env,notices};
 }
-module.exports = {prepare,inside,slots,repository,streamline,streamlineFiles};
+module.exports = {prepare,inside,slots,gamePath,graphicsModes,streamline,streamlineFiles};

@@ -1,8 +1,5 @@
 const fs=require('node:fs/promises');
-const {createWriteStream}=require('node:fs');
-const {pipeline}=require('node:stream/promises');
 const path=require('node:path');
-const yauzl=require('yauzl');
 const {inside}=require('./adapters.cjs');
 
 const safeScriptPath=value=>!/[\r\n"%!&^()<>|]/.test(value);
@@ -23,7 +20,7 @@ async function inspect(folder){
       {label:'Play-Lite.cmd · ajustes propios del emulador',entry:batch,type:'lite-script'}
     ]};
   }
-  const candidates=files.filter(name=>executableName(name)&&!(/^(?:game_scarlett_master|setup|install|uninstall|update|get-|build-|warm)/i.test(name)));
+  const candidates=files.filter(name=>executableName(name)&&!(/^(?:game_scarlett_master|ratgtavi|setup|install|uninstall|update|get-|build-|warm)/i.test(name)));
   return {identified:false,options:candidates.map(entry=>({label:entry,entry,type:'manual'}))};
 }
 function command(config,systemRoot){
@@ -37,46 +34,36 @@ function command(config,systemRoot){
     args:['/d','/v:off','/s','/c','""%RATGTAVI_SCRIPT%""'],env:{...config.env,RATGTAVI_SCRIPT:config.executable},windowsVerbatimArguments:true};
 }
 
-async function unpack(archive,root,onProgress,availableBytes=Infinity){
-  const zip=await yauzl.openPromise(archive,{lazyEntries:true,strictFileNames:true});
-  let entries=0,bytes=0;
-  try {
-    for await(const entry of zip.eachEntry()){
-      const name=entry.fileName;
-      const parts=name.replace(/\/$/,'').split('/');
-      if(parts.some(part=>!part||part==='.'||part==='..'||/[:*?"<>|\\\x00-\x1f]|[ .]$/.test(part)||
-        /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(part)) ||
-        ((entry.externalFileAttributes>>>16)&0xf000)===0xa000)throw Error('El paquete contiene una ruta no permitida.');
-      bytes+=entry.uncompressedSize;
-      if(bytes>availableBytes)throw Error('No hay espacio suficiente para extraer el emulador.');
-      if(++entries>5000||bytes>4*1024**3)throw Error('El paquete excede el límite de extracción.');
-      const target=path.join(root,...parts);
-      if(name.endsWith('/'))await fs.mkdir(target,{recursive:true});
-      else {
-        await fs.mkdir(path.dirname(target),{recursive:true});
-        await pipeline(await zip.openReadStreamPromise(entry),createWriteStream(target,{flags:'wx'}));
+async function inspectTree(root, integrated) {
+  const found=[];
+  let folders=[root], compressed=false;
+  for(let depth=0;depth<=3&&folders.length;depth++){
+    const next=[];
+    for(const folder of folders){
+      const files=await fs.readdir(folder,{withFileTypes:true}).catch(error=>{
+        if(folder===root)throw error;
+        return null;
+      });
+      if(!files)continue;
+      compressed ||= files.some(file=>file.isFile()&&/\.(?:zip|7z|rar)$/i.test(file.name));
+      const detected=await inspect(folder);
+      const options=integrated&&detected.identified ? detected.options : detected.options.map(option=>({...option,label:option.entry,type:'manual'}));
+      for(const option of options){
+        if(await inside(folder,...option.entry.split('/')).catch(()=>null))
+          found.push({...option,folder,identified:integrated&&detected.identified,
+            ...(option.type==='lite-script'?{runtime:detected.options[0].entry}:{})});
       }
-      onProgress(Math.floor(entries/zip.entryCount*100));
+      for(const file of files){
+        if(next.length>=32)break;
+        if(!file.isDirectory()||['.git','logs','nvidia-sdk','target'].includes(file.name.toLowerCase()))continue;
+        const candidate=path.join(folder,file.name);
+        if(await fs.realpath(candidate).catch(()=>null)===candidate)next.push(candidate);
+      }
     }
-  } finally { zip.close(); }
-  for(const candidate of [root,...(await fs.readdir(root,{withFileTypes:true})).filter(item=>item.isDirectory()).map(item=>path.join(root,item.name))]){
-    if((await inspect(candidate)).identified)return candidate;
+    folders=next;
   }
-  throw Error('El ZIP no contiene la estructura documentada de Didgori Lite.');
-}
-async function validateWindowsBinary(filename) {
-  const file=await fs.open(filename,'r');
-  try {
-    const dos=Buffer.alloc(64);
-    if((await file.read(dos,0,dos.length,0)).bytesRead!==dos.length || dos.readUInt16LE(0)!==0x5a4d)
-      throw Error('El paquete no contiene un ejecutable de Windows válido.');
-    const header=Buffer.alloc(26);
-    const offset=dos.readUInt32LE(60);
-    if(offset<64 || (await file.read(header,0,header.length,offset)).bytesRead!==header.length ||
-      header.readUInt32LE(0)!==0x4550 || header.readUInt16LE(4)!==0x8664 ||
-      (header.readUInt16LE(22)&0x2002)!==2 || header.readUInt16LE(24)!==0x20b)
-      throw Error('El archivo de inicio no es un ejecutable de Windows x64.');
-  }finally{await file.close();}
+  const native=found.filter(option=>option.type==='native');
+  return {options:found, recommended:native.length===1?found.indexOf(native[0]):null,compressed};
 }
 
-module.exports={inspect,command,unpack,executableName,validateWindowsBinary};
+module.exports={inspect,inspectTree,command,executableName};

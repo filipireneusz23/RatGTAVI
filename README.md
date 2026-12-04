@@ -1,4 +1,4 @@
-# RatGTAVI 0.4.4
+# RatGTAVI 0.4.5
 
 Aplicación de escritorio en español para gestionar instalaciones de emuladores de compatibilidad. Distribución para Windows 10 y Windows 11 de 64 bits. Proyecto independiente, sin afiliación con Rockstar Games ni con los autores de los emuladores.
 
@@ -23,26 +23,24 @@ Los informes y registros exportados ocultan rutas conocidas, correos y algunos p
 
 ## Emuladores e investigación
 
-| Entrada | Estado en esta versión |
+| Entrada | Fuente y configuración |
 | --- | --- |
-| [VIctory](https://github.com/Marvisak/VIctory) | Identificado en la documentación de Didgori. GitHub devolvió acceso bloqueado. Importación manual. |
-| [VIctory NVIDIA](https://github.com/trustno1-coder/VIctory-NVIDIA) | Identificado como base de Didgori. GitHub devolvió acceso bloqueado. Importación manual. |
-| VIctory Lite | Nombre utilizado por el fork público de Didgori en su documentación. Usa el adaptador Didgori para ese flujo. La entrada independiente admite importación manual. |
-| [Didgori](https://github.com/inshalazeem/didgori) | Adaptador integrado para el fork documentado. La rama se comprobó en la revisión [d8d8328](https://github.com/inshalazeem/didgori/tree/d8d83288cf584ac19a5bfb3c201bb5a434aa39a1). |
-| Didgori Lite | Variante independiente sin verificar. Importación manual. |
+| [VIctory](https://github.com/Marvisak/VIctory) | Fuente original citada por Didgori. GitHub devuelve 451. Importación asistida y ajustes manuales avanzados. |
+| [VIctory NVIDIA](https://github.com/trustno1-coder/VIctory-NVIDIA) | Variante citada por Didgori. GitHub devuelve 451. Importación asistida y ajustes manuales avanzados. |
+| [VIctory Lite](https://github.com/inshalazeem/didgori) | Nombre del fork público de Didgori. Utiliza el adaptador integrado cuando se reconoce su estructura. |
+| [Didgori](https://github.com/inshalazeem/didgori) | Adaptador integrado para la estructura documentada de su flujo Lite. |
+| Didgori Lite | Entrada independiente sin repositorio público verificado. Importación asistida y ajustes manuales avanzados. |
 
-El adaptador Didgori prepara el entorno a partir de [Play-Lite.cmd](https://github.com/inshalazeem/didgori/blob/d8d83288cf584ac19a5bfb3c201bb5a434aa39a1/Play-Lite.cmd) y [Setup-Lite.cmd](https://github.com/inshalazeem/didgori/blob/d8d83288cf584ac19a5bfb3c201bb5a434aa39a1/Setup-Lite.cmd), con ejecución directa del binario y una ruta de caché dedicada. Consulta los requisitos de instalación del proyecto antes de importar una compilación. El perfil Lite usa Series S y los parámetros de memoria del fork. Ofrece 720p con DLSS Calidad si están presentes los componentes documentados de Streamline y la ruta de 1080p sin DLSS.
+Abre **GitHub** en la tarjeta, descarga una distribución de confianza si está disponible y extráela antes de pulsar **Importar**. El 4 de diciembre de 2026 el [repositorio público de Didgori](https://github.com/inshalazeem/didgori/releases) tenía cero publicaciones y el [enlace de descarga de su documentación](https://github.com/didgori-1121/VIctory-Lite/releases) devolvía 404. Puedes importar una copia que ya tengas. **Quitar del launcher** elimina el registro y deja los archivos en su ubicación.
 
-El 4 de diciembre de 2026, el [repositorio público de Didgori](https://github.com/inshalazeem/didgori/releases) tenía cero publicaciones y el [enlace de descarga de su documentación](https://github.com/didgori-1121/VIctory-Lite/releases) devolvía 404. Las cinco entradas admiten **Importar emulador existente**. El adaptador de Didgori puede mostrar **Instalar** cuando encuentra una publicación estable de Windows en el repositorio verificado con un ZIP y SHA-256 publicados. Comprueba el espacio, el tamaño, el hash, las rutas del ZIP y el ejecutable x64 antes de registrar la instalación.
-
-Desde **Ajustes** puedes elegir dónde guardar nuevas instalaciones. Cada instalación gestionada tiene su propia carpeta y un identificador que RatGTAVI exige antes de enviarla a la papelera. Las instalaciones antiguas sin identificador se conservan como externas, con sus rutas y configuración. **Quitar de RatGTAVI** elimina únicamente su registro. **Buscar actualizaciones de emuladores** consulta las publicaciones por separado de las actualizaciones de la aplicación. La carpeta anterior permanece disponible hasta que queda registrada la versión nueva.
+La ejecución directa en Didgori y VIctory Lite conserva el perfil Lite documentado y la caché por emulador. Ofrece 1080p sin DLSS y 720p con DLSS Calidad o Rendimiento cuando están instaladas las bibliotecas de Streamline. Los parámetros proceden de [Play-Lite.cmd](https://github.com/inshalazeem/didgori/blob/HEAD/Play-Lite.cmd) y del [README del proyecto](https://github.com/inshalazeem/didgori#readme). Las instalaciones registradas con Play-Lite.cmd mantienen los ajustes propios del script. La carpeta del juego general sigue siendo la predeterminada y **Configurar** permite sobrescribirla por emulador.
 
 [Rockstar enumera PlayStation 5 y Xbox Series X|S](https://support.rockstargames.com/articles/4QfG4FmZCf5W1gS8jy4UVT/plataformas-ediciones-y-versiones-de-grand-theft-auto-vi). La compatibilidad real y el rendimiento de estos emuladores son experimentales. El launcher se distribuye sin archivos de juego, claves, cracks ni mecanismos de elusión.
 
 ## Alcance y verificación
 
-- Pendientes: perfiles adicionales documentados, actualización automática de emuladores distintos de Didgori, detección de VRAM libre en tiempo real y comprobaciones específicas de Visual C++, DirectX y Vulkan. La VRAM que se muestra, cuando está disponible, es la capacidad que declara el sistema.
-- Las pruebas incluidas cubren rutas con caracteres especiales, argumentos literales, contención de enlaces y preparación del flujo Didgori. En Electron bajo Linux se comprobó el perfil limpio, la migración, la importación de Play-Lite.cmd, las dependencias opcionales, los avisos, el bloqueo cuando el emulador se mueve y el restablecimiento sin borrar archivos. La ejecución del script, del instalador y del juego en Windows requiere prueba en ese sistema. La compilación de Windows se genera desde Linux. La instalación y la ejecución del juego requieren una prueba en Windows.
+- Las pruebas de Node.js comprueban la importación asistida, las rutas anidadas, las dependencias, la configuración por emulador y la migración desde 0.4.4. La ejecución del software importado y la actualización instalada requieren una prueba en Windows.
+- La VRAM mostrada es la capacidad declarada por el sistema. Las comprobaciones específicas de Visual C++, DirectX y Vulkan siguen pendientes.
 - Cambiar o importar un archivo de emulador puede cambiar lo que ejecuta. Usa el binario del autor que hayas verificado.
 
 ## Desarrollo
@@ -61,16 +59,16 @@ Vite sirve la interfaz en `127.0.0.1:5173` y Electron la abre con recarga al edi
 
 1. Crea o elige **tu repositorio público de GitHub** para RatGTAVI y sube a él el contenido de este proyecto, incluida la carpeta oculta `.github`. La distribución de actualizaciones usa GitHub Releases público para que los usuarios puedan acceder sin credenciales. Mantén fuera del repositorio `node_modules/`, `dist/`, `release/`, archivos del juego, emuladores ajenos, perfiles de AppData y certificados.
 2. En la configuración del repositorio verifica que GitHub Actions esté habilitado y que la organización permita al job de publicación usar `contents: write`. El workflow usa el token temporal de Actions exclusivamente en ese job. Toma el propietario y el repositorio de `GITHUB_REPOSITORY`; no hay que editar una URL en el código.
-3. Para publicar esta versión, comprueba que `package.json` y `package-lock.json` indican **0.4.4** y que `CHANGELOG.md` incluye la sección `## 0.4.4`. Después de subir el commit con el workflow, crea la etiqueta y envíala:
+3. Para publicar esta versión, comprueba que `package.json` y `package-lock.json` indican **0.4.5** y que `CHANGELOG.md` incluye la sección `## 0.4.5`. Después de subir el commit con el workflow, crea la etiqueta y envíala:
 
    ```sh
-   git tag v0.4.4
-   git push origin v0.4.4
+   git tag v0.4.5
+   git push origin v0.4.5
    ```
 
 4. Abre **Actions → Publicar RatGTAVI** y espera a que ambos jobs terminen. El primero instala dependencias, ejecuta las pruebas y genera en Windows el instalador NSIS, la edición portable, `latest.yml` y el blockmap del instalador. Comprueba el tamaño y SHA-512 del instalador antes de pasarlo al segundo job. El segundo crea un borrador, sube todos los archivos y hace pública la release solo al final. No publiques los metadatos de un build diferente junto con el ejecutable.
-5. Descarga una vez `RatGTAVI-Setup-0.4.4.exe` de esa release e instálalo en Windows. Reparte a los usuarios el enlace a ese instalador. Las versiones 0.3.0 y anteriores, la edición portable y las compilaciones de prueba sin repositorio carecen del origen de actualizaciones integrado.
-6. Desde la instalación 0.4.3, comprueba **Ajustes → Actualizaciones → Buscar actualizaciones**, descarga y confirma **Actualizar y reiniciar**. Para una versión posterior, actualiza ambos archivos de versión y el changelog antes de etiquetar siguiendo SemVer.
+5. Descarga una vez `RatGTAVI-Setup-0.4.5.exe` de esa release e instálalo en Windows. Reparte a los usuarios el enlace a ese instalador. Las versiones 0.3.0 y anteriores, la edición portable y las compilaciones de prueba sin repositorio carecen del origen de actualizaciones integrado.
+6. Desde la instalación 0.4.4, comprueba **Ajustes → Actualizaciones → Buscar actualizaciones**, descarga y confirma **Actualizar y reiniciar**. Para una versión posterior, actualiza ambos archivos de versión y el changelog antes de etiquetar siguiendo SemVer.
 
 Las búsquedas automáticas se hacen al iniciar y cada cuatro horas. La descarga automática se activa aparte en Ajustes. La instalación siempre pide confirmación y espera a que se cierre el emulador y acaben las operaciones activas. La edición portable se actualiza abriendo el nuevo ejecutable publicado. Sus datos siguen en el mismo perfil local.
 
