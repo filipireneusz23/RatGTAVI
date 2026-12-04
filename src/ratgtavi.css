@@ -54,3 +54,26 @@
 .update-preference{margin:10px 0}
 .update-progress{display:grid;gap:6px;margin:12px 0}
 .import-instructions pre {white-space:pre-wrap;overflow-wrap:anywhere;padding:12px;border:1px solid var(--border);border-radius:8px;color:#e5c4fb}
+
+.stage-badge{display:inline-flex;align-items:center;vertical-align:middle;border:1px solid #ffc67755;border-radius:6px;padding:2px 6px;background:#ffc6771a;color:#ffd094;font:700 10px/1.3 "Segoe UI",sans-serif;letter-spacing:.08em}
+.sidebar-logo .stage-badge{margin-top:4px}
+.about-actions{justify-content:center}
+.performance-panel{--operation-color:#ef9cdb}
+.performance-panel.operation-success{--operation-color:#98e9bb}
+.performance-panel.operation-warning{--operation-color:#ffd084}
+.performance-panel.operation-error{--operation-color:#ff9eb9}
+.performance-title,.performance-state{display:flex;align-items:center;gap:10px;color:var(--operation-color)}
+.performance-title h3{margin:0;color:inherit}
+.performance-title small{color:var(--muted)}
+.performance-state{justify-content:space-between;margin-bottom:8px}
+.performance-panel progress{display:block;width:100%;height:9px;overflow:hidden;border:0;border-radius:20px;appearance:none;background:#31243a;accent-color:var(--operation-color)}
+.performance-panel progress::-webkit-progress-bar{background:#31243a}
+.performance-panel progress::-webkit-progress-value{background:linear-gradient(95deg,var(--operation-color),#b992dc);border-radius:20px;transition:width .2s ease}
+.performance-panel progress:indeterminate{background:linear-gradient(95deg,#31243a,#e77fbb,#b992dc,#31243a);background-size:230% 100%;animation:progress-activity 2s linear infinite}
+.performance-panel progress:indeterminate::-webkit-progress-bar{background:transparent}
+.performance-detail{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin:12px 0}
+.performance-detail dt,.performance-activity{color:var(--muted);font-size:.85rem}
+.performance-detail dd{margin:2px 0 0}
+.performance-activity{overflow-wrap:anywhere}
+@keyframes progress-activity{from{background-position:100% 0}to{background-position:0 0}}
+@media(prefers-reduced-motion:reduce){.performance-panel progress:indeterminate{animation:none}.performance-panel progress::-webkit-progress-value{transition:none}}

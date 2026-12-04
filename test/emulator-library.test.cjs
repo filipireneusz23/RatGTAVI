@@ -17,19 +17,19 @@ async function startLauncher(dir, network){
   const filename=path.resolve(__dirname,'../electron/main.cjs');
   const realRequire=createRequire(filename);
   let profile, invoke;
-  const opened=[];
+  const opened=[],events=[];
   const frame={};
   const webContents={
-    mainFrame:frame,send(){},on(){},setWindowOpenHandler(){},
+    mainFrame:frame,send:(_channel,event)=>events.push(event),on(){},setWindowOpenHandler(){},
     session:{setPermissionRequestHandler(){},setPermissionCheckHandler(){}}
   };
   const electron={
     app:{getPath:key=>key==='userData'?profile:dir,setPath:(_key,value)=>{profile=value;},on(){},setAppUserModelId(){},
-      requestSingleInstanceLock:()=>true,getVersion:()=> '0.4.5',whenReady:()=>Promise.resolve()},
+      requestSingleInstanceLock:()=>true,getVersion:()=> '0.4.6',whenReady:()=>Promise.resolve()},
     BrowserWindow:class {webContents=webContents; once(){} on(){} isDestroyed(){return false;} async loadFile(){}},
     ipcMain:{handle:(_channel,handler)=>{invoke=handler;}},
-    dialog:{showOpenDialog:async()=>({filePaths:[network.importFolder]}),showMessageBox:async()=>({response:1})},
-    shell:{openExternal:async url=>{opened.push(url);},openPath:async target=>{opened.push(target);return '';}}
+    dialog:{showOpenDialog:async()=>({filePaths:[network.importFolder]}),showMessageBox:async()=>({response:network.confirm?.()??1})},
+    shell:{trashItem:async target=>network.trash?.(target),openExternal:async url=>{opened.push(url);},openPath:async target=>{opened.push(target);return '';}}
   };
   const substitutes={
     electron,
@@ -41,7 +41,7 @@ async function startLauncher(dir, network){
   for(let tries=0;!invoke && tries<100;tries++)await new Promise(resolve=>setTimeout(resolve,5));
   assert.ok(invoke,'Se registró el IPC del launcher');
   return {
-    opened,
+    opened,events,
     request:(action,data)=>invoke({sender:webContents,senderFrame:frame},action,data),
     async read(action,data){
       const result=await this.request(action,data);
@@ -135,4 +135,47 @@ test('Migrar de 0.4.4 conserva la selección, los registros y las configuracione
   await fs.rename(path.join(emulator,'victory.exe'),path.join(emulator,'moved.exe'));
   assert.equal((await restarted.read('health')).ready,false);
   assert.equal((await restarted.read('status')).wizard.status,'pending');
+});
+
+test('El IPC bloquea operaciones incompatibles y mueve solo la caché seleccionada',async t=>{
+  const dir=await temp(t);
+  const profile=path.join(dir,'RatGTAVI');
+  const cache=path.join(profile,'shader-cache','didgori');
+  const other=path.join(profile,'shader-cache','lite');
+  const engine=path.join(dir,'engine'),game=path.join(dir,'game');
+  await Promise.all([cache,other,engine,game].map(folder=>fs.mkdir(folder,{recursive:true})));
+  await Promise.all([cache,other,engine,game].map(folder=>fs.writeFile(path.join(folder,'keep.bin'),'hello')));
+  await fs.writeFile(path.join(engine,'victory.exe'),'');
+  await fs.writeFile(path.join(profile,'settings.json'),JSON.stringify({
+    game,selected:'didgori',engines:{didgori:{type:'native',folder:engine,entry:'victory.exe',graphics:'base'}},
+  }));
+  let releaseMove, releaseStarted;
+  const started=new Promise(resolve=>{releaseStarted=resolve;});
+  const move=new Promise(resolve=>{releaseMove=resolve;});
+  const canonical=await fs.realpath(cache);
+  const app=await startLauncher(dir,{trash:async target=>{
+    assert.equal(target,canonical);
+    releaseStarted();
+    await move;
+    await fs.rename(target,path.join(dir,'trash'));
+  }});
+  const cleaning=app.read('cache','didgori');
+  await started;
+  try{
+    assert.match((await app.request('cache','didgori')).error,/operación en curso/);
+    assert.match((await app.request('launch','run')).error,/operación en curso/);
+    assert.equal((await app.read('status')).operation.phase,'moving');
+    assert.equal((await app.read('status')).operation.cancellable,false);
+  }finally{releaseMove();}
+  assert.equal(await cleaning,true);
+  const {operation}=await app.read('status');
+  assert.equal(operation.status,'success');
+  assert.equal(operation.done,1);
+  assert.equal(operation.removedBytes,5);
+  assert.ok(app.events.some(event=>event.operation?.phase==='scanning'));
+  for(const folder of [other,engine,game])assert.equal(await fs.readFile(path.join(folder,'keep.bin'),'utf8'),'hello');
+  assert.equal(await fs.readFile(path.join(dir,'trash','keep.bin'),'utf8'),'hello');
+  assert.equal((await app.request('projectLink','other')).error,'Enlace no válido.');
+  await app.read('projectLink','issues');
+  assert.equal(app.opened.at(-1),'https://github.com/filipireneusz23/RatGTAVI/issues');
 });

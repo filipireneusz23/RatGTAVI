@@ -14,6 +14,7 @@ const dispatcher = new EnvHttpProxyAgent();
 const {installStreamline,streamlineRelease} = require('./streamline.cjs');
 const {prepare,inside,slots,gamePath,graphicsModes,streamline} = require('./adapters.cjs');
 
+const {trackPerformance,cacheInventory}=require('./performance.cjs');
 const {protect, inventory} = require('./emulator-library.cjs');
 const {inspectTree,command,executableName}=require('./engines.cjs');
 const {health}=require('./health.cjs');
@@ -32,7 +33,7 @@ let writes = Promise.resolve();
 let logs = [];
 let importScan;
 let hadValidEmulator=false;
-let downloadController;
+let downloadController,cacheController;
 let initialHardware;
 let logWrites=Promise.resolve(), logTimer;
 const development=!app.isPackaged&&process.env.RATGTAVI_DEV==='1';
@@ -49,6 +50,7 @@ const emit = message => {
     if(Object.hasOwn(message,'running')||Object.hasOwn(message,'progress'))updates.refreshAvailability();
   }
 };
+const performance=trackPerformance(operation=>emit({operation}));
 function save() {
   const snapshot = JSON.stringify(state,null,2);
   const target = stateFile(), temp = target+'.tmp';
@@ -126,9 +128,11 @@ async function launch(request) {
   const id=typeof request==='string'?state.selected:engineId(request?.id);
   const configState={...runtimeState(),selected:id};
   if (!['run','shaders','warm'].includes(mode)) throw Error('Operación no válida.');
-  if (busy) throw Error('Ya hay un proceso activo.');
+  if (busy||downloading) throw Error('Ya hay otra operación activa.');
   if (process.platform!=='win32') throw Error('Esta operación requiere Windows.');
   busy=true;
+  const monitored=mode!=='run';
+  if(monitored)performance.start(mode,id);
   emit({running:true});
   const engine=state.engines[id];
   try {
@@ -140,6 +144,7 @@ async function launch(request) {
     const prepared=await prepare(configState,mode);
     const config=command(prepared,process.env.SystemRoot);
     if (!(await confirm('¿Ejecutar este emulador?',prepared.executable,'Ejecutar'))) {
+      if(monitored)performance.finish('cancelled','Se canceló antes de iniciar el proceso.');
       busy=false;
       emit({running:false});
       return;
@@ -148,14 +153,20 @@ async function launch(request) {
     log('info',mode==='run'?'Iniciando emulador':mode==='warm'?'Compilando pipelines':'Traduciendo shaders');
     const started=new Date().toISOString();
     child=spawn(config.executable,config.args,{cwd:config.cwd,env:config.env,shell:false,windowsHide:true,windowsVerbatimArguments:config.windowsVerbatimArguments,stdio:['ignore','pipe','pipe']});
-    let scriptLog;
+    if(monitored)performance.update({phase:'processing'},true);
+    let scriptLog,spawnError;
+    function processLine(line,stderr=false){
+      const level=/\bERROR\b/i.test(line)?'error':stderr||/\bWARN\b/i.test(line)?'aviso':'info';
+      log(level,line);
+      if(monitored)performance.output(redact(line),level);
+    }
     readline.createInterface({input:child.stdout}).on('line',line=>{
       const match=engine.type==='lite-script' && /^Logging to .*?[\\/]logs[\\/](lite-[\d-]+\.log)"?\s*\.\.\.\s*$/i.exec(line);
       if(match)scriptLog=match[1];
-      log(/\bWARN\b/.test(line)?'aviso':/\bERROR\b/.test(line)?'error':'info',line);
+      processLine(line);
     });
-    readline.createInterface({input:child.stderr}).on('line',line=>log(/\bERROR\b/.test(line)?'error':'aviso',line));
-    child.once('error',error=>log('error',labelError(error)));
+    readline.createInterface({input:child.stderr}).on('line',line=>processLine(line,true));
+    child.once('error',error=>{spawnError=labelError(error);log('error',spawnError);});
     child.once('close',async (code,signal)=>{
       child=null;
       if(scriptLog){
@@ -173,10 +184,13 @@ async function launch(request) {
       log(code===0?'info':'aviso',code===null?'Proceso finalizado sin código'+(signal?' ('+signal+')':''):'Código de salida: '+code);
       state.history=[{date:started,engine:id,mode,code},...state.history].slice(0,100);
       try { await save(); } catch(error) { log('error',labelError(error)); }
+      if(monitored)performance.finish(code===0?'success':'error',spawnError||
+        (code===0?'El emulador ha terminado.':signal?'El proceso terminó por '+signal+'.':'Código de salida: '+code+'.'));
       busy=false;
       emit({running:false,state});
     });
   } catch(error) {
+    if(monitored)performance.finish('error',labelError(error));
     busy=false;
     emit({running:false});
     log('error',labelError(error));
@@ -239,7 +253,7 @@ async function readStatus(){
     await save();
   }
   hadValidEmulator=hasValid;
-  return {state,slots,logs,running:busy,installed,version:app.getVersion(),wizard:wizardState(state)};
+  return {state,slots,logs,running:busy,operation:performance.snapshot(),installed,version:app.getVersion(),wizard:wizardState(state)};
 }
 
 async function registerDetected(id, option){
@@ -478,28 +492,70 @@ const handlers = {
     catch(error) {return {ok:false,notices:[labelError(error)]};}
   },
   launch,
-  stop:()=>{ if (child && !child.kill()) throw Error('No se pudo detener el proceso.'); },
+  cancelPerformance:()=>cacheController?.abort(),
+  stop:()=>{
+    if(performance.snapshot()?.status==='running')throw Error('Esta operación debe terminar para conservar la integridad de la caché.');
+    if (child && !child.kill()) throw Error('No se pudo detener el proceso.'); },
   copyLogs:()=>clipboard.writeText(logText()),
   export:async ()=>{
     const result=await dialog.showSaveDialog(win,{defaultPath:'RatGTAVI-registros.txt',filters:[{name:'Texto',extensions:['txt']}]});
     if (!result.canceled) await fs.writeFile(local(result.filePath),logText(),'utf8');
   },
   cache:async (targetId=state.selected)=>{
-    if (busy) throw Error('Detén el proceso antes de limpiar la caché.');
+    if(busy||downloading)throw Error('Espera a que termine la operación en curso.');
     const id=engineId(targetId);
-    if (state.engines[id]?.type!=='native') throw Error('El emulador no tiene una caché gestionada.');
-    const parent=cacheRoot(), target=path.join(parent,id);
-    const validate=async()=>{
-      const [root,item]=await Promise.all([fs.lstat(parent),fs.lstat(target)]);
-      if (!root.isDirectory()||root.isSymbolicLink()||!item.isDirectory()||item.isSymbolicLink()) throw Error('La caché no tiene la estructura esperada.');
-    };
-    try {await validate();} catch(error) {if(error.code==='ENOENT') return false; throw error;}
-    if (!(await confirm('¿Enviar la caché de shaders y pipelines a la papelera?',target,'Enviar a la papelera'))) return false;
-    if (busy) throw Error('Detén el proceso antes de limpiar la caché.');
-    await validate();
-    await shell.trashItem(target);
-    log('info','Caché enviada a la papelera.');
-    return true;
+    if(state.engines[id]?.type!=='native')throw Error('El emulador no tiene una caché gestionada.');
+    const parent=cacheRoot(),target=path.join(parent,id);
+    async function validate(){
+      const [root,item,profileDir]=await Promise.all([fs.lstat(parent),fs.lstat(target),fs.realpath(app.getPath('userData'))]);
+      const canonical=path.join(profileDir,'shader-cache',id);
+      if(!root.isDirectory()||root.isSymbolicLink()||!item.isDirectory()||item.isSymbolicLink()||await fs.realpath(target)!==canonical)
+        throw Error('La caché no tiene la estructura esperada.');
+      await protect(canonical,[state.game,...Object.values(state.engines).flatMap(engine=>[engine.folder,engine.game])]);
+      return canonical;
+    }
+    busy=true;
+    performance.start('cache',id);
+    emit({running:true});
+    try{
+      let directory;
+      try{directory=await validate();}
+      catch(error){
+        if(error.code!=='ENOENT')throw error;
+        performance.update({total:0,done:0,removedBytes:0},true);
+        performance.finish('success','No hay archivos de caché para limpiar.');
+        return false;
+      }
+      if(!await confirm('¿Enviar la caché de shaders y pipelines a la papelera?',directory,'Enviar a la papelera')){
+        performance.finish('cancelled','La caché se ha conservado.');
+        return false;
+      }
+      cacheController=new AbortController();
+      performance.update({phase:'scanning',cancellable:true},true);
+      const {files,bytes}=await cacheInventory(directory,cacheController.signal,
+        ({files,bytes})=>performance.update({scanned:files,scannedBytes:bytes}));
+      await validate();
+      cacheController.signal.throwIfAborted();
+      cacheController=undefined;
+      performance.update({phase:'moving',total:files,done:0,cancellable:false},true);
+      await shell.trashItem(directory);
+      performance.update({done:files,removedBytes:bytes},true);
+      performance.finish('success','Caché enviada a la papelera. Para recuperar espacio en disco, vacía la papelera cuando ya no la necesites.');
+      log('info','Caché enviada a la papelera: '+files+' archivos, '+bytes+' bytes.');
+      return true;
+    }catch(error){
+      if(cacheController?.signal.aborted){
+        performance.finish('cancelled','La caché se ha conservado.');
+        return false;
+      }
+      performance.finish('error',labelError(error));
+      log('error',labelError(error));
+      throw error;
+    }finally{
+      cacheController=undefined;
+      busy=false;
+      emit({running:false});
+    }
   },
   report:async ()=>clipboard.writeText(redact(JSON.stringify(await hardware(),null,2))),
   restore:async (id=state.selected)=>{
@@ -519,6 +575,10 @@ const handlers = {
     if (!['png','jpg','jpeg','webp'].includes(ext) || (await fs.stat(name)).size>8*1024**2) throw Error('Usa una imagen JPG, PNG o WebP de hasta 8 MB.');
     state.banner='data:image/'+(ext==='jpg'?'jpeg':ext)+';base64,'+(await fs.readFile(name)).toString('base64');
     await save();
+  },
+  projectLink:kind=>{
+    if(!['repository','issues'].includes(kind))throw Error('Enlace no válido.');
+    return shell.openExternal('https://github.com/filipireneusz23/RatGTAVI'+(kind==='issues'?'/issues':''));
   },
   defaultBanner:async ()=>{state.banner='';await save();},
   docs:id=>{
@@ -599,16 +659,22 @@ app.whenReady().then(async ()=>{
   ipcMain.handle('vi:request',async (event,action,data)=>{
     if(event.sender!==win.webContents || event.senderFrame!==win.webContents.mainFrame || typeof action!=='string' || !Object.hasOwn(handlers,action)) return {error:'Solicitud no permitida.'};
     const locks=exclusive.has(action);
-    if(locks&&mutation)return {error:'Espera a que termine la operación en curso.'};
+    if(locks&&(mutation||(busy&&performance.snapshot()?.status==='running')))return {error:'Espera a que termine la operación en curso.'};
     if(locks)mutation=action;
     try {return {value:await handlers[action](data)};}
     catch(error){return {error:labelError(error)};}
     finally{if(locks)mutation=undefined;}
   });
+  let closeWarning=false;
   win.on('close',event=>{
     if (!busy && !downloading && !mutation) return;
     event.preventDefault();
-    log('aviso','Detén el proceso activo o espera a que termine la descarga antes de cerrar.');
+    if(closeWarning)return;
+    closeWarning=true;
+    void dialog.showMessageBox(win,{type:'warning',message:'Hay una operación en curso',
+      detail:'Espera a que termine o usa el botón de cancelación cuando esté disponible.'})
+      .catch(error=>log('aviso',labelError(error)))
+      .finally(()=>{closeWarning=false;});
   });
   win.once('ready-to-show',()=>win.show());
   const presentation=state.splash===false?'off':'on';

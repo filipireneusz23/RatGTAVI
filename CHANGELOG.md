@@ -1,5 +1,12 @@
 # Novedades
 
+## 0.4.6
+
+- Panel de progreso para traducir shaders, compilar pipelines y limpiar caché, con métricas de la operación, tiempo transcurrido y acceso a los registros.
+- El progreso y el resultado permanecen visibles al cambiar de sección. Se bloquean las operaciones incompatibles y se avisa al intentar cerrar.
+- La limpieza comprueba la ubicación de la caché, cuenta sus archivos y muestra cuánto se ha enviado a la papelera. Puedes cancelar durante el recuento.
+- Distintivo BETA en la barra superior, la barra lateral y Acerca de. Acerca de enlaza al repositorio oficial y a Issues.
+
 ## 0.4.5
 
 - Biblioteca de emuladores con enlaces a repositorios, importación asistida y apertura de carpetas. Quitar un registro conserva los archivos, incluso en instalaciones gestionadas por versiones anteriores.

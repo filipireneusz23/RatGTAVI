@@ -25,9 +25,9 @@ export function GraphicsChoice({engine,settings,hardware,value,onChange,disabled
 type Props={
   slot:Slot;engine:Engine;settings?:Configuration;hardware?:Hardware;locked:boolean;
   call:(action:string,data?:unknown)=>Promise<unknown>;
-  save:(value:string,launch?:boolean)=>void;advanced:()=>void;
+  save:(value:string,launch?:boolean)=>void;advanced:()=>void;operationPanel?:React.ReactNode;
 };
-export function EmulatorSettings({slot,engine,settings,hardware,locked,call,save,advanced}:Props){
+export function EmulatorSettings({slot,engine,settings,hardware,locked,call,save,advanced,operationPanel}:Props){
   const [value,setValue]=useState(engine.graphics);
   useEffect(()=>setValue(engine.graphics),[engine.graphics]);
   const native=engine.type==='native';
@@ -50,7 +50,7 @@ export function EmulatorSettings({slot,engine,settings,hardware,locked,call,save
       <button disabled={locked||!settings?.game.ok} onClick={()=>void call('launch',{id:slot.id,mode:'shaders'})}>Traducir shaders</button>
       <button disabled={locked||!settings?.game.ok} onClick={()=>void call('launch',{id:slot.id,mode:'warm'})}>Compilar pipelines</button>
       <button disabled={locked} onClick={()=>void call('cache',slot.id)}>Limpiar caché</button>
-    </div></section>}
+    </div>{operationPanel}</section>}
     <div className="actions wrap">
       {native&&<><button disabled={locked||!['base','lite','lite-performance'].includes(value)} onClick={()=>save(value)}>Guardar configuración</button><button disabled={locked} onClick={()=>void call('restore',slot.id)}>Restaurar valores predeterminados</button></>}
       <button className="primary" disabled={locked||!settings?.ready} onClick={()=>save(value,true)}>Iniciar con esta configuración</button>
