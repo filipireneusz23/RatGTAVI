@@ -1,10 +1,11 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {createRoot} from 'react-dom/client';
-import {Activity,ArrowDownToLine,ArrowRight,BookOpen,Check,CircleHelp,Cpu,FolderOpen,Gamepad2,House,Layers3,Maximize2,MemoryStick,Minus,Monitor,Play,Settings,SlidersHorizontal,Square,Terminal,X} from 'lucide-react';
+import {Activity,ArrowDownToLine,ArrowRight,Check,CircleHelp,Cpu,FolderOpen,Gamepad2,House,Layers3,Maximize2,MemoryStick,Minus,Monitor,Play,Settings,SlidersHorizontal,Square,Terminal,X} from 'lucide-react';
 import './style.css';
 import {UpdateBanner,UpdateSettings,type UpdateStatus} from './updates';
 import {Logo,Splash} from './identity';
 import {Wizard,GraphicsChoice} from './wizard';
+import {EmulatorCards,type Catalog,type EmulatorOperation} from './emulators';
 
 export type Engine={folder:string;type:'native'|'manual'|'lite-script';entry:string;required:string[];args:string[];version:string;graphics:string};
 type Config={setup:boolean;splash?:boolean;game:string;enginesRoot:string;selected:string;engines:Record<string,Engine>;banner:string;history:{date:string;engine:string;mode:string;code:number|null}[]};
@@ -12,14 +13,14 @@ export type Slot={id:string;name:string;note:string};
 type Log={time:string;level:string;message:string};
 export type Hardware={cpu:string;cores:number;threads:number;gpu:{name:string;vram:number|null;driver:string|null}[];ram:number;available:number;os:string;disks:{name:string;free:number|null}[]};
 type Release={tag:string;notes:string;preview:boolean;assets:{id:number;name:string}[]};
-export type Status={state:Config;slots:Slot[];logs:Log[];running:boolean;version:string;wizard:{status:'pending'|'skipped'|'complete';step:number}};
+export type Status={state:Config;slots:Slot[];installed:Record<string,{accessible:boolean;managed:boolean}>;logs:Log[];running:boolean;version:string;wizard:{status:'pending'|'skipped'|'complete';step:number}};
 type CheckItem={id:string;state:'ok'|'pending'|'error';message:string;step:number;blocking:boolean};
 export type Health={ready:boolean;items:CheckItem[]};
 type Scan={folder:string;identified:boolean;options:{label:string;entry:string}[]};
-type Update={updateStatus?:UpdateStatus;stage?:string|null;state?:Config;log?:Log;running?:boolean;progress?:number|null;cancellable?:boolean};
+type Update={emulatorOperation?:EmulatorOperation|null;updateStatus?:UpdateStatus;stage?:string|null;state?:Config;log?:Log;running?:boolean;progress?:number|null;cancellable?:boolean};
 declare global {interface Window {vi:{call:(action:string,data?:unknown)=>Promise<{value?:unknown;error?:string}>;subscribe:(listener:(update:Update)=>void)=>()=>void}}}
 const pages=[
-  {id:'home',name:'Inicio',icon:House},{id:'engines',name:'Motores',icon:Layers3},
+  {id:'home',name:'Inicio',icon:House},{id:'engines',name:'Emuladores',icon:Layers3},
   {id:'graphics',name:'Gráficos',icon:SlidersHorizontal},{id:'diagnostics',name:'Estado del sistema',icon:Activity},
   {id:'logs',name:'Consola',icon:Terminal},{id:'settings',name:'Ajustes',icon:Settings},{id:'about',name:'Acerca de',icon:CircleHelp}
 ];
@@ -37,6 +38,10 @@ function App(){
   const [running,setRunning]=useState(false);
   const [logs,setLogs]=useState<Log[]>([]);
   const [diagnosis,setDiagnosis]=useState<{ok:boolean;notices:string[]}>();
+  const [catalog,setCatalog]=useState<Catalog>();
+  const [catalogMessage,setCatalogMessage]=useState('');
+  const [emulatorOperation,setEmulatorOperation]=useState<EmulatorOperation|null>(null);
+  const [libraryBusy,setLibraryBusy]=useState(false);
   const [releases,setReleases]=useState<Release[]>();
   const [progress,setProgress]=useState<number|null>(null);
   const [cancellable,setCancellable]=useState(false);
@@ -78,6 +83,7 @@ function App(){
   useEffect(()=>{
     if(!window.vi){setSplash(false);setProblem('Abre la aplicación de escritorio para continuar.');return;}
     const unsubscribe=window.vi.subscribe(event=>{
+      if(event.emulatorOperation!==undefined)setEmulatorOperation(event.emulatorOperation);
       if(event.state)setStatus(old=>old&&({...old,state:event.state!}));
       if(event.log)setLogs(old=>[...old.slice(-1999),event.log!]);
       if(event.running!==undefined)setRunning(event.running);
@@ -124,8 +130,26 @@ function App(){
   const gpu=hw?.gpu.find(item=>item.vram)||hw?.gpu[0];
   const pathConfig=status?.state;
   const outstanding=health?.items.filter(item=>item.state!=='ok')||[];
-  const impediment=outstanding.find(item=>item.blocking&&item.state==='error')||outstanding.find(item=>item.blocking);
   const isWizard=status?.wizard.status==='pending';
+  const libraryVisible=Boolean(status&&(isWizard?status.wizard.step===4:page==='engines'));
+  useEffect(()=>{
+    if(!window.vi||!status)return;
+    const onFocus=()=>void refresh().catch(error=>setProblem(String(error.message||error)));
+    window.addEventListener('focus',onFocus);
+    return ()=>window.removeEventListener('focus',onFocus);
+  },[Boolean(status)]);
+  async function checkCatalog(){
+    setCatalogMessage('');
+    setCatalog(undefined);
+    try{setCatalog(await call<Catalog>('emulatorCatalog'));}
+    catch(error){setCatalogMessage('No se pudieron consultar las publicaciones de Didgori. '+(error as Error).message);}
+  }
+  useEffect(()=>{if(libraryVisible)void checkCatalog();},[libraryVisible]);
+  const libraryAction=(action:string,id:string)=>act(async()=>{
+    setLibraryBusy(true);
+    try{setNotice((await call<string>(action,id))||'');}
+    finally{setLibraryBusy(false);await refresh();}
+  });
   const choose=(which:'game'|'enginesRoot')=>act(async()=>{await call('pick',which);await refresh();setHw(await call<Hardware>('hardware'));});
   const openEditor=(slot:Slot)=>{
     const current=status?.state.engines[slot.id];
@@ -135,12 +159,12 @@ function App(){
   const autoImport=(slot:Slot)=>act(async()=>{
     const result=await call<Scan|undefined>('scanImport');
     if(!result)return;
-    if(result.identified&&result.options.length===1){
+    if(result.options.length===1){
       await call('importDetected',{folder:result.folder,entry:result.options[0].entry,id:slot.id});await refresh();return;
     }
     setScan({result,slot});
   });
-  const installMotor=()=>act(async()=>{setNotice((await call<string>('autoInstall'))||'');await refresh();});
+
   const resolveCheck=(item:CheckItem)=>wizardAction({open:item.step});
   const nav=(id:string)=>{setPage(id);setProblem('');setNotice('');};
   const run=(mode:string)=>act(async()=>{try{await call('launch',mode);}finally{setHealth(await call<Health>('health'));}});
@@ -153,13 +177,25 @@ function App(){
   const install=()=>act(async()=>setNotice((await call<string>('installNvidia'))||''));
   const checks=(onlyPending:boolean)=> <div className="check-list">{(onlyPending?outstanding:health?.items||[]).map(item=><div key={item.id} className={'settingrow check-'+item.state}>
     <div><strong>{item.state==='ok'?'Correcto':item.state==='error'?'Error':'Pendiente'}</strong><small>{item.message}</small></div>
-    {item.state!=='ok'&&<button onClick={()=>resolveCheck(item)}>{item.id==='game'?'Configurar archivos':item.id==='dependencies'?'Ver dependencias':item.step===4?'Configurar motores':'Reparar configuración'}</button>}</div>)}</div>;
+    {item.state!=='ok'&&<button onClick={()=>resolveCheck(item)}>{item.id==='game'?'Configurar archivos':item.id==='dependencies'?'Ver dependencias':item.step===4?'Configurar emuladores':'Reparar configuración'}</button>}</div>)}</div>;
   const updateCommand=(name:string,data?:unknown)=>act(async()=>setUpdateStatus(await call<UpdateStatus>(name,data)));
   const pathOptions=<>
     <div className="settingrow"><div><strong>Archivos del juego</strong><small>{pathConfig?.game||'Carpeta sin seleccionar'}</small></div><button onClick={()=>choose('game')}><FolderOpen size={16}/> Elegir carpeta</button></div>
-    <div className="settingrow"><div><strong>Carpeta de motores</strong><small>{pathConfig?.enginesRoot||'Carpeta sin seleccionar'}</small></div><button onClick={()=>choose('enginesRoot')}><FolderOpen size={16}/> Elegir carpeta</button></div>
+    <div className="settingrow"><div><strong>Carpeta de emuladores</strong><small>{pathConfig?.enginesRoot||'Carpeta sin seleccionar'}</small></div><button onClick={()=>choose('enginesRoot')}><FolderOpen size={16}/> Elegir carpeta</button></div>
   </>;
 
+  const library=status&&<>
+    <div className="heading"><div><h1>Emuladores</h1><p className="sub">Instala o importa un emulador y selecciónalo para jugar.</p></div>
+      <button disabled={libraryBusy||Boolean(emulatorOperation)} onClick={()=>void checkCatalog()}>Buscar actualizaciones de emuladores</button>
+    </div>
+    <EmulatorCards status={status} catalog={catalog} catalogMessage={catalogMessage} operation={emulatorOperation}
+      progress={progress} locked={running||libraryBusy||Boolean(emulatorOperation)||progress!==null}
+      install={id=>libraryAction('autoInstall',id)} select={id=>libraryAction('select',id)}
+      remove={(id,managed)=>libraryAction(managed?'uninstall':'forget',id)} importEngine={autoImport}
+      advanced={openEditor} docs={id=>act(()=>call('docs',id))}/>
+  </>;
+  const missingEntry=Boolean(engine&&health?.items.some(item=>item.id==='entry'&&item.state==='error'));
+  const missingDependencies=health?.items.find(item=>item.id==='dependencies'&&item.blocking);
   return <><div className="shell" inert={splash}>
     <header className="titlebar"><span className="brand">RatGTAVI</span><div className="windowcontrols">
       <button aria-label="Minimizar" onClick={()=>act(()=>call('minimize'))}><Minus size={16}/></button>
@@ -175,28 +211,32 @@ function App(){
       {!isWizard&&page!=='settings'&&<UpdateBanner status={updateStatus} running={running} command={updateCommand}/>}
       {problem&&<div role="alert" className="message error"><CircleHelp size={18}/>{problem}<button aria-label="Cerrar aviso" onClick={()=>setProblem('')}><X size={15}/></button></div>}
       {notice&&<div role="status" className="message"><Check size={18}/>{notice}</div>}
-      {(stage||progress!==null)&&<div role="status" className="message">{stage&&<small>{stage}</small>}{progress!==null&&<><progress aria-label="Progreso de descarga" max="100" value={progress}/><small>{progress} %</small></>}{cancellable&&!(isWizard&&status?.wizard.step===5)&&<button onClick={()=>act(()=>call('cancelDownload'))}>Cancelar descarga</button>}</div>}
+      {(!emulatorOperation&&(stage||progress!==null))&&<div role="status" className="message">{stage&&<small>{stage}</small>}{progress!==null&&<><progress aria-label="Progreso de descarga" max="100" value={progress}/><small>{progress} %</small></>}{cancellable&&!(isWizard&&status?.wizard.step===5)&&<button onClick={()=>act(()=>call('cancelDownload'))}>Cancelar descarga</button>}</div>}
+      {emulatorOperation?.phase==='downloading'&&cancellable&&<div className="message"><button onClick={()=>act(()=>call('cancelDownload'))}>Cancelar descarga</button></div>}
       {isWizard&&status?<Wizard status={status} hardware={hw} progress={progress} cancellable={cancellable} running={running} call={call}
-        step={wizardAction} choose={choose} recommended={()=>mutate('recommendedFolder')} importEngine={autoImport} installMotor={installMotor} health={health}
-        selectEngine={id=>mutate('select',id)} docs={id=>act(()=>call('docs',id))} checkHardware={readHardware}
+        step={wizardAction} choose={choose} recommended={()=>mutate('recommendedFolder')} library={library} health={health}
+        checkHardware={readHardware}
         install={install} cancel={()=>act(()=>call('cancelDownload'))} graphics={value=>mutate('graphics',value)}/>:
       !status?<p className="sub">Cargando RatGTAVI…</p>:
       <>
       {page==='home'&&<>
         {status.wizard.status==='skipped'&&<div className="message resume">Configuración pendiente · paso {status.wizard.step}<button onClick={()=>wizardAction('resume')}>Continuar configuración</button></div>}
-        <div className="heading"><div><h1>Inicio</h1><p className="sub">Tu biblioteca de motores de compatibilidad</p></div><span className="chip"><i className={'dot '+(running?'green':'')}/>{running?'En ejecución':engine?'Motor importado':'Configuración pendiente'}</span></div>
+        <div className="heading"><div><h1>Inicio</h1><p className="sub">Tu biblioteca de emuladores de compatibilidad</p></div><span className="chip"><i className={'dot '+(running?'green':'')}/>{running?'En ejecución':engine?'Emulador seleccionado':'Configuración pendiente'}</span></div>
         <section className="hero">
           {(pathConfig?.banner||banner)&&<img src={pathConfig?.banner||banner} alt=""/>}
           <div className="heroShade"/>
           <div className="heroContent"><Logo className="hero-logo"/><h2>Grand Theft<br/>Auto VI</h2>
-          <div className="actions">{running?<button className="primary play" onClick={()=>act(()=>call('stop'))}><Square size={19}/> DETENER PROCESO</button>:<button className="primary play" disabled={!health} onClick={()=>impediment?resolveCheck(impediment):run('run')}><Play size={19} fill="currentColor"/> {impediment?.state==='error'?'SOLUCIONAR PROBLEMAS':impediment?'COMPLETAR CONFIGURACIÓN':'INICIAR JUEGO'}</button>}
-          {!engine&&<button className="glass" onClick={()=>nav('engines')}>Configurar motor <ArrowRight size={16}/></button>}</div></div>
+          <div className="actions">{running?<button className="primary play" onClick={()=>act(()=>call('stop'))}><Square size={19}/> DETENER PROCESO</button>:<button className="primary play" disabled={!health?.ready||progress!==null||Boolean(emulatorOperation)} onClick={()=>run('run')}><Play size={19} fill="currentColor"/> INICIAR JUEGO</button>}
+          </div></div>
         </section>
+        {!engine&&<div className="message">No tienes ningún emulador instalado o seleccionado.<button onClick={()=>nav('engines')}>Configurar emuladores</button></div>}
+        {missingEntry&&<div className="message error">No se encuentra el emulador seleccionado.<button onClick={()=>nav('engines')}>Reparar instalación</button></div>}
+        {missingDependencies&&<div className="message error">Faltan componentes necesarios para este emulador.<button onClick={()=>resolveCheck(missingDependencies)}>Resolver problemas</button></div>}
         {outstanding.length>0&&<section className="panel"><h2>Avisos de configuración</h2>{checks(true)}</section>}
         <div className="quick">
-          <div><Layers3 size={20}/><span>Motor<strong>{selected?.name||'Sin seleccionar'}</strong></span></div>
+          <div><Layers3 size={20}/><span>Emulador<strong>{selected?.name||'Sin seleccionar'}</strong></span></div>
           <div><Activity size={20}/><span>Perfil<strong>{engine?.type==='native'?'Lite · memoria reducida':'Sin perfil documentado'}</strong></span></div>
-          <div><Monitor size={20}/><span>Resolución<strong>{engine?.type==='native'?(engine.graphics==='base'?'1080p':'720p con DLSS / 1080p'):'Según el motor'}</strong></span></div>
+          <div><Monitor size={20}/><span>Resolución<strong>{engine?.type==='native'?(engine.graphics==='base'?'1080p':'720p con DLSS / 1080p'):'Según el emulador'}</strong></span></div>
         </div>
         <div className="heading sectionheading"><h2>Tu equipo</h2><button onClick={()=>nav('diagnostics')}>Ver diagnóstico <ArrowRight size={15}/></button></div>
         <div className="quick">
@@ -207,17 +247,7 @@ function App(){
         <p className="sub history">Última ejecución · {last?date(last.date)+' · '+(status.slots.find(s=>s.id===last.engine)?.name||last.engine):'Sin ejecuciones registradas'}</p>
       </>}
       {page==='engines'&&<>
-        <h1>Motores</h1><p className="sub">Importa instalaciones y elige cuál quieres utilizar.</p>
-        <div className="engineList">{status.slots.map(slot=>{
-          const installed=status.state.engines[slot.id], active=selected?.id===slot.id;
-          return <section className={'panel engine '+(active?'active':'')} key={slot.id}><div className="engineicon"><Layers3 size={21}/></div><div className="grow">
-            <h2>{slot.name} {active&&<span className="chip">Seleccionado</span>}</h2><small>{slot.note}</small><small>{installed?'Importado · '+(installed.version?'Versión registrada '+installed.version:'Versión sin indicar'):'Sin importar'}</small>
-            </div><div className="actions"><button onClick={()=>autoImport(slot)}><FolderOpen size={16}/> Importar carpeta</button><button onClick={()=>openEditor(slot)}>Configuración avanzada</button>{slot.id==='didgori'&&<button onClick={installMotor}>Instalar</button>}
-              {!active&&<button onClick={()=>mutate('select',slot.id)}>Seleccionar</button>}
-              {['victory','didgori','lite','nvidia'].includes(slot.id)&&<button aria-label={'Documentación de '+slot.name} onClick={()=>act(()=>call('docs',slot.id))}><BookOpen size={17}/></button>}
-              {installed&&<button aria-label={'Quitar '+slot.name} onClick={()=>mutate('forget',slot.id)}><X size={17}/></button>}
-            </div></section>;
-        })}</div>
+        {library}
         <section className="panel"><div className="heading"><h2>Publicaciones de Didgori</h2><button onClick={()=>act(async()=>setReleases(await call<Release[]>('releases')))}><ArrowDownToLine size={16}/> Consultar GitHub</button></div>
         
         {releases?.length===0&&<p className="sub">El repositorio no tiene publicaciones en GitHub Releases.</p>}
@@ -225,16 +255,16 @@ function App(){
         </section>
       </>}
       {page==='graphics'&&<>
-        <h1>Gráficos</h1><p className="sub">{selected?.name} · Configuración del motor activo</p>
+        <h1>Gráficos</h1><p className="sub">{selected?.name} · Configuración del emulador activo</p>
         <section className="panel"><GraphicsChoice engine={engine} onChange={value=>mutate('graphics',value)}/></section>
       </>}
       {page==='diagnostics'&&<>
         <div className="heading"><h1>Estado del sistema</h1><button onClick={readHardware}>Actualizar hardware</button></div>
         <section className="panel"><h2>Comprobaciones</h2>
-        <div className="actions wrap"><button onClick={()=>act(async()=>setHealth(await call<Health>('health')))}>Volver a comprobar</button><button onClick={()=>act(async()=>{await call('repair');await refresh();})}>Resolver problemas automáticamente</button><button onClick={()=>autoImport(status.slots.find(slot=>slot.id===status.state.selected)||status.slots[0])}>Detectar motor existente</button><button onClick={()=>act(()=>call('exportHealth'))}>Exportar informe</button></div>{checks(false)}</section>
-        <section className="panel"><h2>Diagnóstico del motor</h2><div className="actions wrap"><button onClick={()=>act(async()=>setDiagnosis(await call('diagnose')))}>Validar instalación</button><button onClick={()=>act(()=>call('report'), 'Informe del sistema copiado.')}>Copiar informe</button><button onClick={()=>mutate('restore')}>Restaurar gráficos</button></div>
+        <div className="actions wrap"><button onClick={()=>act(async()=>setHealth(await call<Health>('health')))}>Volver a comprobar</button><button onClick={()=>act(async()=>{await call('repair');await refresh();})}>Resolver problemas automáticamente</button><button onClick={()=>autoImport(status.slots.find(slot=>slot.id===status.state.selected)||status.slots[0])}>Detectar emulador existente</button><button onClick={()=>act(()=>call('exportHealth'))}>Exportar informe</button></div>{checks(false)}</section>
+        <section className="panel"><h2>Diagnóstico del emulador</h2><div className="actions wrap"><button onClick={()=>act(async()=>setDiagnosis(await call('diagnose')))}>Validar instalación</button><button onClick={()=>act(()=>call('report'), 'Informe del sistema copiado.')}>Copiar informe</button><button onClick={()=>mutate('restore')}>Restaurar gráficos</button></div>
         {diagnosis&&<div className={'message '+(diagnosis.ok?'':'error')}>{diagnosis.ok?'Rutas y ejecutable accesibles.':'Error confirmado.'} {diagnosis.notices.join(' ')}</div>}
-        {engine?.type==='native'&&<><h3>Preparación de Didgori</h3><p className="sub">Traduce los shaders, inicia hasta la primera escena y cierra el motor antes de compilar los pipelines.</p><div className="actions wrap"><button disabled={running} onClick={()=>run('shaders')}>Traducir shaders</button><button disabled={running} onClick={()=>run('warm')}>Compilar pipelines</button><button disabled={running||progress!==null} onClick={()=>act(async()=>setNotice((await call<string>('installNvidia'))||''))}>Instalar NVIDIA Streamline</button><button onClick={()=>act(()=>call('nvidia'))}>Fuente de NVIDIA</button><button disabled={running} onClick={()=>act(async()=>setNotice(await call<boolean>('cache')?'Caché enviada a la papelera.':'La caché se ha conservado.'))}>Limpiar caché</button></div></>}
+        {engine?.type==='native'&&<><h3>Preparación de Didgori</h3><p className="sub">Traduce los shaders, inicia hasta la primera escena y cierra el emulador antes de compilar los pipelines.</p><div className="actions wrap"><button disabled={running} onClick={()=>run('shaders')}>Traducir shaders</button><button disabled={running} onClick={()=>run('warm')}>Compilar pipelines</button><button disabled={running||progress!==null} onClick={()=>act(async()=>setNotice((await call<string>('installNvidia'))||''))}>Instalar NVIDIA Streamline</button><button onClick={()=>act(()=>call('nvidia'))}>Fuente de NVIDIA</button><button disabled={running} onClick={()=>act(async()=>setNotice(await call<boolean>('cache')?'Caché enviada a la papelera.':'La caché se ha conservado.'))}>Limpiar caché</button></div></>}
         <p className="sub">Las comprobaciones de DirectX, Vulkan y Visual C++ todavía no están disponibles.</p></section>
         <section className="panel"><h2>Hardware</h2>{hw&&<dl>
           <dt>Windows / sistema</dt><dd>{hw.os}</dd><dt>Procesador</dt><dd>{hw.cpu} · {hw.cores} núcleos · {hw.threads} hilos</dd><dt>RAM</dt><dd>{gb(hw.ram)} instalada · {gb(hw.available)} disponible</dd>
@@ -251,7 +281,7 @@ function App(){
           <select aria-label="Nivel de registro" value={filter} onChange={e=>setFilter(e.target.value)}><option value="">Todos los niveles</option><option value="info">Información</option><option value="aviso">Advertencias</option><option value="error">Errores</option></select>
           <label className="check"><input type="checkbox" checked={follow} onChange={e=>setFollow(e.target.checked)}/> Seguir salida</label>
           {running&&<button onClick={()=>act(()=>call('stop'))}><Square size={14}/> Detener</button>}</div>
-          <div className="terminal" role="log">{logs.length===0&&<span className="sub">Esperando la salida de un motor.</span>}
+          <div className="terminal" role="log">{logs.length===0&&<span className="sub">Esperando la salida de un emulador.</span>}
           {logs.filter(l=>(!filter||l.level===filter)&&l.message.toLowerCase().includes(query.toLowerCase())).map((l,i)=><div className={l.level} key={i}><time>{date(l.time)}</time><span>{l.level.toUpperCase()}</span><span>{l.message}</span></div>)}<div ref={end}/></div></section>
       </>}
       {page==='settings'&&<>
@@ -260,11 +290,11 @@ function App(){
         <section className="panel"><div className="settingrow"><div><strong>Banner de inicio</strong><small>JPG, PNG o WebP · hasta 8 MB</small></div><div className="actions"><button onClick={()=>mutate('banner')}>Elegir imagen</button><button onClick={()=>mutate('defaultBanner')}>Restablecer</button></div></div></section>
         <section className="panel">
           <div className="settingrow"><div><strong>Animación de inicio</strong><small>Mostrar la presentación al abrir RatGTAVI.</small></div><label className="check"><input aria-label="Animación de inicio" type="checkbox" checked={pathConfig?.splash!==false} onChange={event=>mutate('setSplash',event.target.checked)}/> Activada</label></div>
-          <div className="settingrow"><div><strong>Asistente de configuración</strong><small>Conserva las rutas y motores guardados.</small></div><button onClick={()=>wizardAction(status.wizard.status==='skipped'?'resume':'restart')}>{status.wizard.status==='skipped'?'Continuar configuración':'Volver a ejecutar el asistente de configuración'}</button></div>
-          <div className="settingrow"><div><strong>Restablecimiento</strong><small>Los archivos del juego y los motores se conservan.</small></div><div className="actions wrap"><button onClick={()=>mutate('reset','initial')}>Restablecer configuración inicial</button><button onClick={()=>mutate('reset','factory')}>Restablecer RatGTAVI de fábrica</button></div></div>
+          <div className="settingrow"><div><strong>Asistente de configuración</strong><small>Conserva las rutas y emuladores guardados.</small></div><button onClick={()=>wizardAction(status.wizard.status==='skipped'?'resume':'restart')}>{status.wizard.status==='skipped'?'Continuar configuración':'Volver a ejecutar el asistente de configuración'}</button></div>
+          <div className="settingrow"><div><strong>Restablecimiento</strong><small>Los archivos del juego y los emuladores se conservan.</small></div><div className="actions wrap"><button onClick={()=>mutate('reset','initial')}>Restablecer configuración inicial</button><button onClick={()=>mutate('reset','factory')}>Restablecer RatGTAVI de fábrica</button></div></div>
         </section>
       </>}
-      {page==='about'&&<section className="panel about"><Logo/><h1>Acerca de RatGTAVI</h1><p>Versión {status.version}</p><p className="sub">Launcher comunitario de motores de compatibilidad. Proyecto independiente, sin afiliación con Rockstar Games.</p></section>}
+      {page==='about'&&<section className="panel about"><Logo/><h1>Acerca de RatGTAVI</h1><p>Versión {status.version}</p><p className="sub">Launcher comunitario de emuladores de compatibilidad. Proyecto independiente, sin afiliación con Rockstar Games.</p></section>}
       </>}
     </main>
     {scan&&<div className="overlay"><section role="dialog" aria-modal="true" aria-labelledby="scan-title" className="panel dialog"><div className="heading"><h2 id="scan-title">{scan.result.identified?'Didgori Lite detectado':'Archivos de inicio encontrados'}</h2><button aria-label="Cerrar" onClick={()=>setScan(undefined)}><X size={19}/></button></div>
@@ -272,8 +302,8 @@ function App(){
     {scan.result.options.map(option=><div className="settingrow" key={option.entry}><div><strong>{option.label}</strong><small>{option.entry}</small></div><button onClick={()=>act(async()=>{await call('importDetected',{folder:scan.result.folder,entry:option.entry,id:scan.slot.id});await refresh();setScan(undefined);})}>Usar esta opción</button></div>)}
     {!scan.result.options.length&&<p className="sub">No se encontraron archivos de inicio en esta carpeta.</p>}
     {problem&&<p role="alert" className="message error">{problem}</p>}
-    <button onClick={()=>{openEditor(scan.slot);setDraft(old=>({...old,folder:scan.result.folder}));setScan(undefined);}}>Configuración avanzada</button></section></div>}
-    {editor&&<div className="overlay"><section role="dialog" aria-modal="true" aria-labelledby="dialog-title" className="panel dialog"><div className="heading"><h2 id="dialog-title">Configuración avanzada · {editor.name}</h2><button aria-label="Cerrar" onClick={()=>setEditor(undefined)}><X size={19}/></button></div>
+    <button onClick={()=>{openEditor(scan.slot);setDraft(old=>({...old,folder:scan.result.folder}));setScan(undefined);}}>Opciones avanzadas</button></section></div>}
+    {editor&&<div className="overlay"><section role="dialog" aria-modal="true" aria-labelledby="dialog-title" className="panel dialog"><div className="heading"><h2 id="dialog-title">Opciones avanzadas · {editor.name}</h2><button aria-label="Cerrar" onClick={()=>setEditor(undefined)}><X size={19}/></button></div>
       {editor.id==='didgori'&&<label>Adaptador<select value={draft.type} onChange={e=>setDraft({...draft,type:e.target.value})}><option value="native">Didgori · flujo Lite documentado</option><option value="manual">Adaptador manual</option></select></label>}
       <label>Carpeta de instalación<div className="actions"><input className="grow" readOnly value={draft.folder} placeholder="Carpeta sin seleccionar"/><button onClick={()=>act(async()=>{const folder=await call<string|undefined>('pick','import');if(folder)setDraft(old=>({...old,folder}));})}><FolderOpen size={17}/> Elegir</button></div></label>
       {draft.type==='native'?<p className="sub">Selecciona una carpeta que contenga victory.exe en su raíz.</p>:<>

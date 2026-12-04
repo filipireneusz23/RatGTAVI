@@ -14,7 +14,8 @@ const dispatcher = new EnvHttpProxyAgent();
 const {installStreamline,streamlineRelease} = require('./streamline.cjs');
 const {prepare,inside,slots,repository,streamline} = require('./adapters.cjs');
 
-const {inspect,command,unpack,executableName}=require('./engines.cjs');
+const {protect, recordInstallation, ownedFolder, inventory, verifiedPackage, newerVersion} = require('./emulator-library.cjs');
+const {inspect,command,unpack,executableName,validateWindowsBinary}=require('./engines.cjs');
 const {health}=require('./health.cjs');
 const {createUpdates,preferences}=require('./updates.cjs');
 const {wizardState,gameFiles,enginesFolder,LAST_STEP} = require('./wizard.cjs');
@@ -25,7 +26,7 @@ const profile = existsSync(path.join(renamedProfile,'settings.json')) ? renamedP
 app.setPath('userData',profile);
 app.setAppUserModelId('org.vilauncher.desktop');
 
-const initial = () => ({updates:preferences(),wizardVersion:2,setup:false,game:'',enginesRoot:'',selected:'didgori',engines:{},banner:'',history:[]});
+const initial = () => ({updates:preferences(),wizardVersion:2,setup:false,game:'',enginesRoot:'',selected:'',engines:{},banner:'',history:[]});
 let state = initial(), win, child, busy = false, downloading = false;
 let writes = Promise.resolve();
 let logs = [];
@@ -95,7 +96,7 @@ async function folder(which) {
   const result = await dialog.showOpenDialog(win,{properties:['openDirectory','createDirectory']});
   if (result.canceled) return;
   const dir = await fs.realpath(local(result.filePaths[0]));
-  if (which && dir===state[which==='game'?'enginesRoot':'game']) throw Error('Usa carpetas distintas para el juego y los motores.');
+  if (which) await protect(dir, which==='game' ? [state.enginesRoot, ...Object.values(state.engines).filter(engine=>engine.managed).map(engine=>engine.folder)] : [state.game]);
   if (!(await fs.stat(dir)).isDirectory()) throw Error('La carpeta no existe.');
   if (which) {
     state[which] = dir;
@@ -108,7 +109,7 @@ async function confirm(message,detail,button) {
   return result.response===1;
 }
 function engineId(id) {
-  if (!slots.some(slot=>slot.id===id)) throw Error('Motor no válido.');
+  if (!slots.some(slot=>slot.id===id)) throw Error('Emulador no válido.');
   return id;
 }
 async function hardware() {
@@ -135,13 +136,13 @@ async function launch(mode) {
     }
     const prepared=await prepareEngine(mode);
     const config=command(prepared,process.env.SystemRoot);
-    if ((engine.type==='manual'||(engine.type==='lite-script'&&mode==='run')) && !(await confirm('¿Ejecutar este motor?',prepared.executable,'Ejecutar'))) {
+    if ((engine.managed||engine.type==='manual'||(engine.type==='lite-script'&&mode==='run')) && !(await confirm('¿Ejecutar este emulador?',prepared.executable,'Ejecutar'))) {
       busy=false;
       emit({running:false});
       return;
     }
     config.notices.forEach(message=>log('aviso',message));
-    log('info',mode==='run'?'Iniciando motor':mode==='warm'?'Compilando pipelines':'Traduciendo shaders');
+    log('info',mode==='run'?'Iniciando emulador':mode==='warm'?'Compilando pipelines':'Traduciendo shaders');
     const started=new Date().toISOString();
     child=spawn(config.executable,config.args,{cwd:config.cwd,env:config.env,shell:false,windowsHide:true,windowsVerbatimArguments:config.windowsVerbatimArguments,stdio:['ignore','pipe','pipe']});
     let scriptLog;
@@ -198,14 +199,16 @@ async function releases() {
   });
   if (!res.ok) throw Error('GitHub respondió con HTTP '+res.status+'.');
   const data=await res.json();
-  assets=new Map();
-  return data.filter(r=>!r.draft).map(r=>({
+  const verifiedAssets=new Map();
+  const published=data.filter(r=>!r.draft).map(r=>({
     tag:r.tag_name,notes:String(r.body||'').slice(0,12000),preview:r.prerelease,
     assets:r.assets.filter(a=>/^[\w.-]+\.zip$/i.test(a.name) && Number.isSafeInteger(a.size) && a.size>0 && a.size<=2*1024**3 &&
       typeof a.digest==='string' && /^sha256:[a-f0-9]{64}$/i.test(a.digest) &&
       a.browser_download_url.startsWith('https://github.com/'+repository+'/releases/download/'))
-      .map(a=>{ assets.set(a.id,a); return {id:a.id,name:a.name}; })
+      .map(a=>{ verifiedAssets.set(a.id,a); return {id:a.id,name:a.name}; })
   }));
+  assets=verifiedAssets;
+  return published;
 }
 async function transfer(asset,temp) {
     const signal=AbortSignal.any([AbortSignal.timeout(20*60*1000),downloadController.signal]);
@@ -264,68 +267,123 @@ const defaultMotors=()=>path.join(app.getPath('userData'),'Motors');
 async function ensureMotors(){
   if(!state.enginesRoot){
     const target=defaultMotors();
-    if(state.game&&path.relative(await fs.realpath(state.game).catch(()=>state.game),target)===''){
-      throw Error('Usa carpetas distintas para el juego y los motores.');
-    }
+    await protect(target,[state.game]);
     await fs.mkdir(target,{recursive:true});
     state.enginesRoot=await fs.realpath(target);
   }
 }
-async function autoInstall(){
+async function packageForDidgori(){
+  const published=await releases();
+  return verifiedPackage(published,assets);
+}
+async function emulatorCatalog(){
+  const candidate=await packageForDidgori();
+  return {didgori:candidate?.version ?? null};
+}
+const protectedPaths=id=>[state.game,...Object.entries(state.engines).filter(([key])=>key!==id).map(([,engine])=>engine.folder)];
+async function autoInstall(id){
+  if(engineId(id)!=='didgori')throw Error('Instalación automática no disponible.');
   if(busy||downloading)throw Error('Hay otra operación en curso.');
   downloading=true;
   let work;
   try {
-    emit({stage:'Consultando publicaciones verificadas…'});
-    const available=await releases();
-    const release=available.find(r=>!r.preview&&r.assets.some(a=>/(didgori|victory[-_. ]?lite)/i.test(a.name)));
-    const asset=release&&assets.get(release.assets.find(a=>/(didgori|victory[-_. ]?lite)/i.test(a.name)).id);
-    if(!asset)return 'El repositorio no publica un ZIP de Didgori Lite con SHA-256. Usa Importar carpeta.';
-    if(!await confirm('¿Instalar Didgori Lite?',asset.name+' · '+Math.ceil(asset.size/1024**2)+' MiB. Se verificará la descarga antes de extraerla.','Descargar e instalar'))return;
+    emit({emulatorOperation:{id,phase:'checking'}});
+    const candidate=await packageForDidgori();
+    if(!candidate)throw Error('Instalación automática no disponible. Didgori no publica un paquete estable de Windows con SHA-256 verificable.');
+    const {asset,version}=candidate;
+    const old=state.engines[id];
+    const previous=old && await ownedFolder(id,old,protectedPaths(id));
+    const repair=old && version===old.version && !(await inventory({[id]:old}))[id].accessible;
+    if(old&&!repair&&!newerVersion(version,old.version))throw Error('La versión publicada no es posterior a la instalada.');
+    if(!await confirm(old?'¿Actualizar Didgori?':'¿Instalar Didgori?',asset.name+' · '+Math.ceil(asset.size/1024**2)+' MiB. Se verificará la descarga antes de extraerla.','Descargar e instalar'))return;
+    if(process.platform!=='win32' || process.arch!=='x64')throw Error('Este paquete requiere Windows x64.');
     await ensureMotors();
     const root=await fs.realpath(state.enginesRoot);
-    if(state.game&&path.relative(await fs.realpath(state.game).catch(()=>state.game),root)==='')throw Error('La carpeta de motores coincide con la del juego.');
+    await protect(root,[state.game]);
     const disk=await fs.statfs(root);
-    if(disk.bavail*disk.bsize<asset.size*2)throw Error('No hay espacio suficiente para descargar y extraer el motor.');
+    const free=disk.bavail*disk.bsize;
+    if(free<asset.size*2)throw Error('No hay espacio suficiente para descargar y extraer el emulador.');
     work=await fs.mkdtemp(path.join(root,'.didgori-'));
+    await protect(work,protectedPaths(id));
     const archive=path.join(work,'release.zip');
     downloadController=new AbortController();
-    emit({progress:0,cancellable:true,stage:'Descargando y verificando SHA-256…'});
+    emit({progress:0,cancellable:true,emulatorOperation:{id,phase:'downloading'}});
     await transfer(asset,archive);
     downloadController=undefined;
     const extracted=path.join(work,'payload');
     await fs.mkdir(extracted);
-    emit({progress:0,cancellable:false,stage:'Extrayendo y comprobando archivos…'});
-    const source=await unpack(archive,extracted,progress=>emit({progress}));
+    emit({progress:0,cancellable:false,emulatorOperation:{id,phase:'installing'}});
+    const source=await unpack(archive,extracted,progress=>emit({progress}),free-asset.size);
     const {options}=await inspect(source);
-    const target=path.join(root,'didgori-'+randomUUID());
-    await fs.rename(source,target);
-    const old=state.engines.didgori, selected=state.selected;
-    state.engines.didgori={...options[0],folder:target,version:release.tag,args:[],required:[],graphics:old?.graphics||'lite'};
-    state.selected='didgori';
+    await validateWindowsBinary(await inside(source,...options[0].entry.split('/')));
+    if(previous){
+      const currentBindings=await inside(previous,'bindings.ini').catch(()=>null);
+      const newBindings=await inside(source,'bindings.ini').catch(()=>null);
+      if(currentBindings&&newBindings)await fs.copyFile(currentBindings,newBindings);
+    }
+    await protect(await fs.realpath(root),[state.game]);
+    const location=await recordInstallation(root,id,source);
+    state.engines[id]={...options[0],...location,version,args:[],required:[],graphics:old?.graphics||'lite'};
     try{await save();}
     catch(error){
-      if(old)state.engines.didgori=old;else delete state.engines.didgori;
-      state.selected=selected;
-      await fs.rm(target,{recursive:true,force:true});
+      if(old)state.engines[id]=old;else delete state.engines[id];
+      await fs.rm(location.folder,{recursive:true,force:true});
       throw error;
     }
-    return 'Didgori Lite instalado.';
+    if(previous){
+      try{
+        await ownedFolder(id,old,protectedPaths(id));
+        await shell.trashItem(previous);
+      }catch(error){
+        log('aviso','Se conservó la versión anterior de Didgori: '+labelError(error));
+        return 'Didgori actualizado. Se conservó la carpeta de la versión anterior.';
+      }
+    }
+    return old?'Didgori actualizado.':'Didgori instalado. Selecciónalo para usarlo.';
   }catch(error){
     if(downloadController?.signal.aborted)return 'Descarga cancelada.';
     throw error;
   }finally{
-    if(work)await fs.rm(work,{recursive:true,force:true}).catch(()=>{});
-    downloading=false;downloadController=undefined;
-    emit({progress:null,cancellable:false,stage:null});
+    try{if(work)await fs.rm(work,{recursive:true,force:true});}
+    finally{
+      downloading=false;downloadController=undefined;
+      emit({progress:null,cancellable:false,emulatorOperation:null});
+    }
   }
+}
+
+async function removeEmulator(id, uninstall){
+  engineId(id);
+  if(busy||downloading)throw Error('Detén el emulador o espera a que termine la operación en curso.');
+  const engine=state.engines[id];
+  if(!engine)return;
+  if(uninstall)await ownedFolder(id,engine,protectedPaths(id));
+  else if(await ownedFolder(id,engine).catch(()=>null))throw Error('Usa Desinstalar para una copia gestionada.');
+  if(!await confirm(uninstall?'¿Desinstalar el emulador?':'¿Quitar de RatGTAVI?',
+    uninstall?'Se enviará a la papelera la carpeta gestionada de este emulador.':'Se quitará el registro. Los archivos permanecerán en su ubicación.',
+    uninstall?'Desinstalar':'Quitar'))return;
+
+  // Persist the removal before disposing of any files, and restore it if disposal fails.
+  const selected=state.selected;
+  delete state.engines[id];
+  if(selected===id)state.selected='';
+  try{
+    await save();
+    if(uninstall)await shell.trashItem(await ownedFolder(id,engine,protectedPaths(id)));
+  }catch(error){
+    state.engines[id]=engine;
+    state.selected=selected;
+    await save();
+    throw error;
+  }
+  return uninstall?'Emulador desinstalado.':'Registro eliminado. Los archivos siguen en su ubicación.';
 }
 const updates=createUpdates({
   version:app.getVersion(),blocked:()=>busy||downloading,
   preferencesFor:()=>state.updates,
   savePreferences:async value=>{state.updates=value;await save();},
   emit:status=>emit({updateStatus:status}),
-  confirm:()=>confirm('¿Actualizar y reiniciar RatGTAVI?','Se conservarán tus rutas, motores, preferencias y registros.','Actualizar y reiniciar'),
+  confirm:()=>confirm('¿Actualizar y reiniciar RatGTAVI?','Se conservarán tus rutas, emuladores, preferencias y registros.','Actualizar y reiniciar'),
   flush:()=>Promise.all([save(),flushLogs()])
 });
 const handlers = {
@@ -336,7 +394,9 @@ const handlers = {
   updateHistory:updates.history,
   updatePreference:updates.setPreference,
   updateDismiss:updates.dismiss,
-  status:()=>({state,slots,logs,running:busy,version:app.getVersion(),wizard:wizardState(state)}),
+  status:async ()=>({state,slots,logs,running:busy,installed:await inventory(state.engines),version:app.getVersion(),wizard:wizardState(state)}),
+  emulatorCatalog,
+  uninstall:id=>removeEmulator(id,true),
   hardware,
   health:checkHealth,
   autoInstall,
@@ -350,11 +410,13 @@ const handlers = {
     const {identified,options}=await inspect(folder);
     const option=options.find(item=>item.entry===data?.entry);
     if(!option)throw Error('La opción de inicio ya no existe.');
-    const id=identified?'didgori':engineId(data?.id);
-    if(!identified&&!await confirm('¿Registrar este archivo de inicio?',option.entry+' · El motor requiere una revisión manual de sus dependencias.','Registrar'))return;
-    state.engines[id]={...option,folder,args:[],required:[],version:'',graphics:option.type==='native'?(state.engines[id]?.graphics||'lite'):'lite',
-      ...(option.type==='lite-script'?{runtime:options[0].entry}:{})};
-    state.selected=id;
+    const id=engineId(data?.id);
+    if(state.engines[id]?.managed)throw Error('Desinstala la copia gestionada antes de importar otra.');
+    const selectedOption=identified&&id!=='didgori'?{...option,type:'manual'}:option;
+    await inside(folder,...option.entry.split('/'));
+    if(selectedOption.type==='manual'&&!await confirm('¿Registrar este archivo de inicio?',option.entry+' · El emulador requiere una revisión manual de sus dependencias.','Registrar'))return;
+    state.engines[id]={...selectedOption,folder,args:[],required:[],version:'',graphics:selectedOption.type==='native'?(state.engines[id]?.graphics||'lite'):'lite',
+      ...(selectedOption.type==='lite-script'?{runtime:options[0].entry}:{})};
     await save();
   },
   reset:async kind=>{
@@ -362,8 +424,8 @@ const handlers = {
     if(busy||downloading)throw Error('Espera a que termine el proceso actual.');
     const factory=kind==='factory';
     if(!await confirm(factory?'¿Restablecer RatGTAVI de fábrica?':'¿Restablecer la configuración inicial?',
-      factory?'Se borrarán las rutas, preferencias, historial y registros de motores de RatGTAVI. Los archivos del juego y las carpetas instaladas se conservarán.':
-      'Se quitará la ruta del juego, se volverá a usar la carpeta recomendada y se reiniciará el tutorial. Los motores registrados se conservarán.','Restablecer'))return;
+      factory?'Se borrarán las rutas, preferencias, historial y registros de emuladores de RatGTAVI. Los archivos del juego y las carpetas instaladas se conservarán.':
+      'Se quitará la ruta del juego, se volverá a usar la carpeta recomendada y se reiniciará el tutorial. Los emuladores registrados se conservarán.','Restablecer'))return;
     state=factory?initial():{...state,setup:false,game:'',enginesRoot:'',wizardVersion:2};
     state.wizard={status:'pending',step:1};
     if(factory){logs=[];await flushLogs();}
@@ -375,7 +437,7 @@ const handlers = {
     const prior=await checkHealth();
     const folderStatus=prior.items.find(item=>item.id==='folder');
     if(folderStatus?.blocking){
-      if(!await confirm('¿Usar la carpeta recomendada de motores?','Los motores registrados y sus archivos se conservarán.','Reparar'))return prior;
+      if(!await confirm('¿Usar la carpeta recomendada de emuladores?','Los emuladores registrados y sus archivos se conservarán.','Reparar'))return prior;
       const previous=state.enginesRoot;
       state.enginesRoot='';
       try{await ensureMotors();}catch(error){state.enginesRoot=previous;throw error;}
@@ -409,7 +471,7 @@ const handlers = {
   folderCheck:()=>enginesFolder(state.enginesRoot),
   recommendedFolder:async ()=>{
     const target=path.join(app.getPath('userData'),'Motors');
-    if(state.game===target) throw Error('Usa carpetas distintas para el juego y los motores.');
+    await protect(target,[state.game]);
     await fs.mkdir(target,{recursive:true});
     const result=await enginesFolder(target);
     if(!result.ok) throw Error(result.detail);
@@ -418,10 +480,10 @@ const handlers = {
   },
   dependencies:async ()=>{
     const engine=state.engines[state.selected];
-    if(!engine) return {kind:'pending',detail:'Importa un motor para comprobar sus dependencias.'};
+    if(!engine) return {kind:'pending',detail:'Importa un emulador para comprobar sus dependencias.'};
     if(engine.type==='manual') return {kind:'manual',detail:'El adaptador manual no declara dependencias verificables.'};
     const present=await streamline(engine.folder)||await streamline(sdkRoot());
-    return {kind:present?'installed':'optional',detail:present?'Bibliotecas de NVIDIA Streamline encontradas.':'NVIDIA Streamline solo es necesario para la salida con DLSS. El motor puede usar 1080p sin DLSS.'};
+    return {kind:present?'installed':'optional',detail:present?'Bibliotecas de NVIDIA Streamline encontradas.':'NVIDIA Streamline solo es necesario para la salida con DLSS. El emulador puede usar 1080p sin DLSS.'};
   },
   wizard:async event=>{
     const current=wizardState(state);
@@ -435,6 +497,11 @@ const handlers = {
         const result=await gameFiles(state);
         if(!result.ok) throw Error(result.detail);
       }
+      if(event>current.step&&current.step===4){
+        const checks=await checkHealth();
+        const issue=checks.items.find(item=>item.step===4&&item.blocking);
+        if(issue)throw Error(issue.message);
+      }
       state.wizard={status:'pending',step:event};
     } else if(event==='finish') {
       if(current.step!==LAST_STEP) throw Error('Completa los pasos del asistente.');
@@ -446,9 +513,15 @@ const handlers = {
     state.wizardVersion=2;
     await save();
   },
-  select:async id=>{ state.selected=engineId(id); await save(); },
+  select:async id=>{
+    engineId(id);
+    if(!(await inventory(state.engines))[id]?.accessible)throw Error('El archivo de inicio no está disponible.');
+    state.selected=id;
+    await save();
+  },
   import:async data=>{
     const id=engineId(data?.id);
+    if(state.engines[id]?.managed)throw Error('Desinstala la copia gestionada antes de importar otra.');
     const dir=await fs.realpath(local(data.folder));
     const type=id==='didgori' && data.type==='native'?'native':'manual';
     const entry=type==='native'?'victory.exe':data.entry;
@@ -459,16 +532,9 @@ const handlers = {
     const args=type==='native'?[]:list(data.args);
     if(/\.(cmd|bat)$/i.test(entry)&&args.length)throw Error('Los scripts se ejecutan sin argumentos personalizados.');
     state.engines[id]={type,folder:dir,entry,required,args,version:valid(data.version,80)?data.version:'',graphics:state.engines[id]?.type===type ? state.engines[id].graphics : 'lite'};
-    state.selected=id;
     await save();
   },
-  forget:async id=>{
-    engineId(id);
-    if (await confirm('¿Quitar la instalación del launcher?','Los archivos de la instalación se conservarán.','Quitar')) {
-      delete state.engines[id];
-      await save();
-    }
-  },
+  forget:id=>removeEmulator(id,false),
   graphics:async value=>{
     const engine=state.engines[state.selected];
     if (engine?.type!=='native'||!['lite','base'].includes(value)) throw Error('Perfil no admitido.');
@@ -490,7 +556,7 @@ const handlers = {
   cache:async ()=>{
     if (busy) throw Error('Detén el proceso antes de limpiar la caché.');
     const id=engineId(state.selected);
-    if (state.engines[id]?.type!=='native') throw Error('El motor no tiene una caché gestionada.');
+    if (state.engines[id]?.type!=='native') throw Error('El emulador no tiene una caché gestionada.');
     const parent=cacheRoot(), target=path.join(parent,id);
     const validate=async()=>{
       const [root,item]=await Promise.all([fs.lstat(parent),fs.lstat(target)]);
@@ -527,7 +593,7 @@ const handlers = {
     return shell.openExternal(links[id]);
   },
   nvidia:async ()=>{
-    if(await confirm('¿Abrir el repositorio de NVIDIA Streamline?','Consulta la versión y los pasos indicados en el README de tu motor.','Abrir')) await shell.openExternal('https://github.com/NVIDIA-RTX/Streamline');
+    if(await confirm('¿Abrir el repositorio de NVIDIA Streamline?','Consulta la versión y los pasos indicados en el README de tu emulador.','Abrir')) await shell.openExternal('https://github.com/NVIDIA-RTX/Streamline');
   },
   setSplash:async enabled=>{
     if(typeof enabled!=='boolean') throw Error('Preferencia no válida.');
@@ -536,7 +602,7 @@ const handlers = {
   cancelDownload:()=>downloadController?.abort(),
   installNvidia:async ()=>{
     if(downloading || busy) throw Error('Hay otra operación en curso.');
-    if(!['native','lite-script'].includes(state.engines[state.selected]?.type)) throw Error('Este motor no usa el adaptador Didgori.');
+    if(!['native','lite-script'].includes(state.engines[state.selected]?.type)) throw Error('Este emulador no usa el adaptador Didgori.');
     downloading=true;
     let work;
     emit({progress:0});
@@ -580,6 +646,7 @@ app.whenReady().then(async ()=>{
   try {
     const saved=JSON.parse(await fs.readFile(stateFile(),'utf8'));
     state={...state,...saved,wizardVersion:saved.wizardVersion};
+    if(!state.engines[state.selected])state.selected='';
   } catch(error) {if(error.code!=='ENOENT') log('error','No se pudo leer la configuración.');}
   try{await ensureMotors();}catch(error){log('aviso',labelError(error));}
   state.updates=preferences(state.updates);
@@ -597,13 +664,19 @@ app.whenReady().then(async ()=>{
   win.webContents.on('will-navigate',event=>event.preventDefault());
   win.webContents.session.setPermissionRequestHandler((_contents,_permission,callback)=>callback(false));
   win.webContents.session.setPermissionCheckHandler(()=>false);
+  let mutation;
+  const exclusive=new Set(['autoInstall','uninstall','forget','launch','select','import','importDetected','pick','recommendedFolder','graphics','reset','repair','download','installNvidia','restore','cache','wizard']);
   ipcMain.handle('vi:request',async (event,action,data)=>{
     if(event.sender!==win.webContents || event.senderFrame!==win.webContents.mainFrame || typeof action!=='string' || !Object.hasOwn(handlers,action)) return {error:'Solicitud no permitida.'};
+    const locks=exclusive.has(action);
+    if(locks&&mutation)return {error:'Espera a que termine la operación en curso.'};
+    if(locks)mutation=action;
     try {return {value:await handlers[action](data)};}
     catch(error){return {error:labelError(error)};}
+    finally{if(locks)mutation=undefined;}
   });
   win.on('close',event=>{
-    if (!busy && !downloading) return;
+    if (!busy && !downloading && !mutation) return;
     event.preventDefault();
     log('aviso','Detén el proceso activo o espera a que termine la descarga antes de cerrar.');
   });

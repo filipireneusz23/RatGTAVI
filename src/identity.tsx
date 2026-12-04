@@ -9,7 +9,7 @@ export function Logo({className=''}:{className?:string}){
 }
 
 export function Splash({stage,leaving}:{stage:number;leaving:boolean}){
-  const messages=['Cargando configuración…','Detectando hardware…','Comprobando motores…','Preparando launcher…'];
+  const messages=['Cargando configuración…','Detectando hardware…','Comprobando emuladores…','Preparando launcher…'];
   return <div className={'rat-splash'+(leaving?' leaving':'')}>
     <div className="rat-aura"/>
     <section><Logo/><progress value={stage+1} max={messages.length} aria-label="Inicialización"/>

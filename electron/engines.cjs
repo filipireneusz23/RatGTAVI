@@ -17,10 +17,10 @@ async function inspect(folder){
   const files=(await fs.readdir(folder,{withFileTypes:true})).filter(file=>file.isFile()).map(file=>file.name);
   const binary=await runtime(folder);
   const batch=files.find(name=>name.toLowerCase()==='play-lite.cmd');
-  if(batch&&binary){
+  if(batch&&binary&&await inside(folder,batch).catch(()=>null)){
     return {identified:true,options:[
       {label:'Ejecutable directo · gráficos gestionados por RatGTAVI',entry:binary,type:'native'},
-      {label:'Play-Lite.cmd · ajustes propios del motor',entry:batch,type:'lite-script'}
+      {label:'Play-Lite.cmd · ajustes propios del emulador',entry:batch,type:'lite-script'}
     ]};
   }
   const candidates=files.filter(name=>executableName(name)&&!(/^(?:game_scarlett_master|setup|install|uninstall|update|get-|build-|warm)/i.test(name)));
@@ -37,7 +37,7 @@ function command(config,systemRoot){
     args:['/d','/v:off','/s','/c','""%RATGTAVI_SCRIPT%""'],env:{...config.env,RATGTAVI_SCRIPT:config.executable},windowsVerbatimArguments:true};
 }
 
-async function unpack(archive,root,onProgress){
+async function unpack(archive,root,onProgress,availableBytes=Infinity){
   const zip=await yauzl.openPromise(archive,{lazyEntries:true,strictFileNames:true});
   let entries=0,bytes=0;
   try {
@@ -48,6 +48,7 @@ async function unpack(archive,root,onProgress){
         /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(part)) ||
         ((entry.externalFileAttributes>>>16)&0xf000)===0xa000)throw Error('El paquete contiene una ruta no permitida.');
       bytes+=entry.uncompressedSize;
+      if(bytes>availableBytes)throw Error('No hay espacio suficiente para extraer el emulador.');
       if(++entries>5000||bytes>4*1024**3)throw Error('El paquete excede el límite de extracción.');
       const target=path.join(root,...parts);
       if(name.endsWith('/'))await fs.mkdir(target,{recursive:true});
@@ -63,4 +64,19 @@ async function unpack(archive,root,onProgress){
   }
   throw Error('El ZIP no contiene la estructura documentada de Didgori Lite.');
 }
-module.exports={inspect,command,unpack,executableName};
+async function validateWindowsBinary(filename) {
+  const file=await fs.open(filename,'r');
+  try {
+    const dos=Buffer.alloc(64);
+    if((await file.read(dos,0,dos.length,0)).bytesRead!==dos.length || dos.readUInt16LE(0)!==0x5a4d)
+      throw Error('El paquete no contiene un ejecutable de Windows válido.');
+    const header=Buffer.alloc(26);
+    const offset=dos.readUInt32LE(60);
+    if(offset<64 || (await file.read(header,0,header.length,offset)).bytesRead!==header.length ||
+      header.readUInt32LE(0)!==0x4550 || header.readUInt16LE(4)!==0x8664 ||
+      (header.readUInt16LE(22)&0x2002)!==2 || header.readUInt16LE(24)!==0x20b)
+      throw Error('El archivo de inicio no es un ejecutable de Windows x64.');
+  }finally{await file.close();}
+}
+
+module.exports={inspect,command,unpack,executableName,validateWindowsBinary};

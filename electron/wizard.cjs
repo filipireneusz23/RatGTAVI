@@ -35,7 +35,7 @@ async function gameFiles(config) {
 }
 
 async function enginesFolder(folder) {
-  if (!folder) return {ok:false,detail:'Selecciona o crea la carpeta de motores.'};
+  if (!folder) return {ok:false,detail:'Selecciona o crea la carpeta de emuladores.'};
   try {
     const disk=await fs.statfs(folder);
     const probe=await fs.mkdtemp(path.join(folder,'.ratgtavi-'));

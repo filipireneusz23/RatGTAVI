@@ -1,7 +1,7 @@
 {
   "name": "ratgtavi",
-  "version": "0.4.3",
-  "description": "Gestor de motores de compatibilidad para Windows",
+  "version": "0.4.4",
+  "description": "Gestor de emuladores de compatibilidad para Windows",
   "author": "RatGTAVI",
   "main": "electron/main.cjs",
   "private": true,

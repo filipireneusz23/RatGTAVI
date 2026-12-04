@@ -97,7 +97,7 @@ function createUpdates({version,blocked,platform=process.platform,preferencesFor
   }
   async function install() {
     if(phase!=='ready'||!packagesPreloaded||installing)return snapshot();
-    if(blocked())throw Error('Cierra el motor y espera a que acaben las operaciones activas antes de actualizar.');
+    if(blocked())throw Error('Cierra el emulador y espera a que acaben las operaciones activas antes de actualizar.');
     installing=true;
     try{
       if(await confirm()){

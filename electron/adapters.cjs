@@ -11,11 +11,11 @@ async function streamline(folder) {
 }
 const repository = 'inshalazeem/didgori';
 const slots = [
-  ['victory', 'VIctory', 'Repositorio original identificado, acceso público bloqueado'],
-  ['nvidia', 'VIctory NVIDIA', 'Repositorio identificado, acceso público bloqueado'],
-  ['lite', 'VIctory Lite', 'El fork verificado usa este nombre. Selecciona Didgori para su integración.'],
-  ['didgori', 'Didgori', 'Fork público con flujo Lite documentado'],
-  ['didgori-lite', 'Didgori Lite', 'Variante independiente sin verificar']
+  ['victory', 'VIctory', 'Proyecto original de compatibilidad. GitHub bloquea el acceso público a su repositorio.'],
+  ['nvidia', 'VIctory NVIDIA', 'Variante para NVIDIA. GitHub bloquea el acceso público a su repositorio.'],
+  ['lite', 'VIctory Lite', 'Nombre del fork de Didgori. Esta entrada admite importación independiente.'],
+  ['didgori', 'Didgori', 'Fork público con perfil Lite de memoria reducida.'],
+  ['didgori-lite', 'Didgori Lite', 'Entrada independiente sin fuente de distribución verificada.']
 ].map(([id,name,note]) => ({id,name,note}));
 
 async function inside(root, ...parts) {
@@ -30,13 +30,13 @@ async function inside(root, ...parts) {
 
 async function prepare(state, mode = 'run') {
   const engine = state.engines[state.selected];
-  if (!engine) throw Error('Importa una instalación del motor seleccionado.');
+  if (!engine) throw Error('Importa una instalación del emulador seleccionado.');
   const cwd = await fs.realpath(engine.folder);
   const game = await fs.realpath(state.game);
   if (!(await fs.stat(game)).isDirectory()) throw Error('Selecciona la carpeta del juego.');
   if (engine.type === 'manual') {
     for (const filename of engine.required) await inside(game, filename);
-    const executable = await inside(cwd, engine.entry);
+    const executable = await inside(cwd, ...engine.entry.split('/'));
     return {cwd, executable, args:engine.args.map(arg => arg.replaceAll('{juego}', () => game)), env:process.env, notices:[]};
   }
   const gameExe = await inside(game, 'game_scarlett_master.exe');

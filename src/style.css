@@ -91,3 +91,36 @@ summary{cursor:pointer}
 footer{display:flex;justify-content:flex-end;margin-top:15px}
 @media(max-width:950px){.shell{grid-template-columns:151px minmax(0,1fr)}aside{padding-inline:7px}.quick>div{padding:9px}.engine .actions{flex-wrap:wrap;justify-content:flex-end}.engine h2{flex-wrap:wrap}.settingrow{flex-wrap:wrap}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+
+.emulator-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 255px), 1fr));
+  gap: 16px;
+  margin-block: 18px 24px;
+}
+.emulator-card.panel {
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
+  margin: 0;
+  background: linear-gradient(145deg, #22142d, #14101e 68%);
+  border: 1px solid #553464;
+  border-radius: 18px;
+  transition: border-color .2s, box-shadow .2s;
+}
+.emulator-card.emulator-active {
+  border-color: #ff6db5;
+  box-shadow: inset 0 0 22px #ff5daa16;
+}
+.emulator-card h2, .emulator-card p, .emulator-card dl, .emulator-card dd { margin: 0; }
+.emulator-card h2 { margin-bottom: 5px; }
+.emulator-card dl { display: grid; gap: 5px; font-size: .85rem; }
+.emulator-card dl div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; }
+.emulator-card dt { color: #cbb8d7; }
+.emulator-card dd { color: #fff3ff; font-weight: 600; }
+.emulator-unavailable { color: #f0bdd6; font-size: .86rem; }
+.emulator-actions { margin-top: auto; }
+.emulator-details { border-top: 1px solid #553464; padding-top: 9px; }
+.emulator-details > * + * { margin-top: 10px; }
+.emulator-progress { display: grid; gap: 6px; }
+.emulator-progress progress { width: 100%; accent-color: #ff6db5; }

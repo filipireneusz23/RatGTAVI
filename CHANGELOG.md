@@ -1,5 +1,12 @@
 # Novedades
 
+## 0.4.4
+
+- Catálogo de Emuladores con tarjetas compartidas por el gestor y el asistente.
+- Importación asistida y comprobación de archivos de inicio sin perder las configuraciones anteriores.
+- Instalación gestionada de Didgori condicionada a un paquete verificable, con progreso, cancelación y actualización separada.
+- Desinstalación mediante la papelera y retirada independiente de registros externos.
+
 ## 0.4.3
 
 - Corrige la comparación de rutas cortas y completas en las pruebas de Windows.

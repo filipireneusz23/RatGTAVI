@@ -51,7 +51,7 @@ test('Detecta una versión nueva, muestra progreso y exige confirmación antes d
   });
   assert.equal((await updates.download()).phase,'ready');
   setBlocked(true);
-  await assert.rejects(updates.install(),/Cierra el motor/);
+  await assert.rejects(updates.install(),/Cierra el emulador/);
   setBlocked(false);
   setConfirmation(false);
   await updates.install();

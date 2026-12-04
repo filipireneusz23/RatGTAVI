@@ -23,7 +23,7 @@ function UpdateControls({status,running,command}:{status:UpdateStatus;running:bo
     </div>}
     {(status.phase==='available'||status.phase==='error')&&status.latest&&<button className="primary" onClick={()=>command('updateDownload')}><ArrowDownToLine size={16}/> {status.phase==='error'?'Reintentar descarga':'Descargar actualización'}</button>}
     {status.phase==='ready'&&<div className="actions wrap"><button className="primary" disabled={blocked} onClick={()=>command('updateInstall')}><RefreshCw size={16}/> Actualizar y reiniciar</button>
-      {blocked&&<small>Disponible al cerrar el motor y terminar las operaciones activas.</small>}</div>}
+      {blocked&&<small>Disponible al cerrar el emulador y terminar las operaciones activas.</small>}</div>}
   </>;
 }
 
